@@ -20,6 +20,7 @@ fn error(e: companion_core::Error) -> ChatFailure {
 pub async fn companion_snapshot(
     window: tauri::Window,
     persona_id: String,
+    app_visible: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, ChatFailure> {
     let mut store = state
@@ -28,9 +29,14 @@ pub async fn companion_snapshot(
         .lock()
         .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?;
     let now = companion_core::chat::now_ms();
-    store
-        .record_life_presence(now, window.is_focused().unwrap_or(false))
-        .map_err(error)?;
+    // Tao returns false for Window::is_focused on Android. Track the app's own
+    // WebView visibility there; the desktop still uses the native window state.
+    let foreground = if cfg!(target_os = "android") {
+        window.label() == "main" && app_visible == Some(true)
+    } else {
+        window.is_focused().unwrap_or(false)
+    };
+    store.record_life_presence(now, foreground).map_err(error)?;
     store.companion_snapshot(&persona_id, now).map_err(error)
 }
 #[tauri::command]

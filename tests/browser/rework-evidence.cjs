@@ -105,6 +105,8 @@ async function exerciseRework(pageFor, shot, button, output) {
   await clipConsent.check();
   await button(page,'改用抽样帧').click();
   assert(!(await page.getByRole('checkbox',{name:/识别抽样画面/}).isChecked()));
+  await button(page,'改用 MP4 原片').click();
+  assert(!(await clipConsent.isChecked()));
   await button(page,'移除视频').click();
   const videoChooser = page.waitForEvent('filechooser');
   await button(page,'添加视频').click();

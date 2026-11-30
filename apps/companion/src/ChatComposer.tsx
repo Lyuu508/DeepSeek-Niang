@@ -43,7 +43,9 @@ export function ChatComposer(props: Props) {
   const [attachmentError, setAttachmentError] = useState('');
   const [reading, setReading] = useState(false);
   const [imageConsent, setImageConsent] = useState(false);
-  const [videoConsent, setVideoConsent] = useState(false);
+  const [videoPermission, setVideoPermission] = useState<{ file: File; mode?: VideoMode; persona?: string } | null>(null);
+  const videoConsent = videoPermission !== null && videoPermission.file === props.videoFile &&
+    videoPermission.mode === props.videoMode && videoPermission.persona === props.personaId;
   const file = useRef<HTMLInputElement>(null);
   const image = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLInputElement>(null);
@@ -112,7 +114,6 @@ export function ChatComposer(props: Props) {
     };
   });
   useEffect(() => { if (!props.images.length) setImageConsent(false); }, [props.images.length]);
-  useEffect(() => { setVideoConsent(false); }, [props.videoFile, props.videoMode]);
   const hasDraft = Boolean(props.draft.trim() || props.images.length || props.videoFile);
   const maySend = !reading && props.canSend && hasDraft && (!props.videoFile || (videoConsent && props.images.length === 0));
   function submit() {
@@ -136,14 +137,18 @@ export function ChatComposer(props: Props) {
       {props.videoFile && <div className="composer-video">
         <div className="composer-video-name"><Icon name="video"/><span>{props.videoFile.name}</span>
           <small>{(props.videoFile.size/1048576).toFixed(2)} MiB</small>
-          <button type="button" aria-label="移除视频" disabled={!!props.videoStatus} onClick={props.onRemoveVideo}><Icon name="close"/></button>
+          <button type="button" aria-label="移除视频" disabled={!!props.videoStatus} onClick={() => { setVideoPermission(null); props.onRemoveVideo(); }}><Icon name="close"/></button>
         </div>
         <label className="composer-vision"><input type="checkbox" checked={videoConsent} disabled={!!props.videoStatus}
-          onChange={event=>setVideoConsent(event.currentTarget.checked)}/>
+          onChange={event => setVideoPermission(event.currentTarget.checked && props.videoFile ?
+            { file: props.videoFile, mode: props.videoMode, persona: props.personaId } : null)}/>
           <span>我有权发送此视频，允许千问{props.videoMode==='clip'?'接收 MP4 原片（可能含音轨）并识别画面':'识别抽样画面'}，由 DeepSeek 回答。</span>
         </label>
         {canSendClip(props.videoFile) && <button className="composer-video-mode" type="button" disabled={!!props.videoStatus}
-          onClick={()=>props.onVideoMode(props.videoMode==='clip'?'frames':'clip')}>
+          onClick={() => {
+            setVideoPermission(null);
+            props.onVideoMode(props.videoMode === 'clip' ? 'frames' : 'clip');
+          }}>
           {props.videoMode==='clip'?'改用抽样帧':'改用 MP4 原片'}
         </button>}
         {props.images.length>0 && <p className="field-help">图片与视频请分别发送。</p>}

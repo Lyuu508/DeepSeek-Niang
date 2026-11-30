@@ -139,15 +139,18 @@ export function DiaryPanel({ personaId, snapshot, onError, onRefresh, onSource }
       </div>
       {mode === 'calendar' && <label htmlFor={dateId}>日记日期<input id={dateId} type="date" value={date} onChange={e => setDate(e.target.value)}/></label>}
       <label>搜索日记<input type="search" maxLength={160} value={query} onChange={e => setQuery(e.target.value)}/></label>
-      <div className="two-fields">
-        <label>内容来源<select value={kind} onChange={e => setKind(e.target.value)}>
-          <option value="">全部来源</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select></label>
-        <label>心情<select value={mood} onChange={e => setMood(e.target.value)}>
-          <option value="">全部心情</option>{moods.map(value => <option key={value}>{value}</option>)}
-        </select></label>
-      </div>
-      <label className="check-row"><input type="checkbox" checked={favorites} onChange={e => setFavorites(e.target.checked)}/>仅显示收藏</label>
+      <details className="diary-more-filters">
+        <summary>按来源、心情或收藏筛选</summary>
+        <div className="two-fields">
+          <label>内容来源<select value={kind} onChange={e => setKind(e.target.value)}>
+            <option value="">全部来源</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          <label>心情<select value={mood} onChange={e => setMood(e.target.value)}>
+            <option value="">全部心情</option>{moods.map(value => <option key={value}>{value}</option>)}
+          </select></label>
+        </div>
+        <label className="check-row"><input type="checkbox" checked={favorites} onChange={e => setFavorites(e.target.checked)}/>仅显示收藏</label>
+      </details>
     </div>
     {local && !visible.length && <p className="diary-empty">{rows.length ? '当前筛选没有匹配的日记。' : '这段时间还没有日记。'}</p>}
     <div className="diary-timeline">

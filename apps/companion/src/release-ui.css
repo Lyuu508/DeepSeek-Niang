@@ -393,3 +393,8 @@
 .usage-summary-list { display: grid; gap: .6rem; padding: 0; list-style: none; }
 .usage-summary-list li { padding: .65rem; border: 1px solid var(--line); border-radius: var(--radius-control); }
 .usage-summary-list p { margin: .35rem 0; }
+
+.diary-notebook > .button-row, .diary-notebook .diary-view { margin-block: 0; }
+.diary-notebook > .field-help { margin-block: 0; }
+.diary-filters > label { margin-block: .25rem; }
+.diary-more-filters { margin-block: .25rem; }

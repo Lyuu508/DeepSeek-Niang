@@ -223,6 +223,12 @@ function App(){
    if(conversation&&!activeRef.current){const messages=await native.messages(conversation);if(!stopped&&epoch===(eventEpoch.current[conversation]??0))setAllMessages(old=>({...old,[conversation]:messages}));}
   }).catch(()=>{});},3000);return()=>{stopped=true;clearInterval(timer);};
  },[conversation,refresh]);
+ useEffect(()=>{
+  if(runtimeMode!=='native'||boot?.platform!=='android'||!boot.active_persona_id)return;
+  const update=()=>{void native.companion(boot.active_persona_id).catch(()=>{});};
+  document.addEventListener('visibilitychange',update);
+  return()=>document.removeEventListener('visibilitychange',update);
+ },[boot?.platform,boot?.active_persona_id]);
  useEffect(()=>{if(runtimeMode!=='native')return;let closed=false;const timer=setInterval(()=>{const epoch=eventEpoch.current[conversation]??0;void refresh().then(async()=>{if(conversation&&!activeRef.current){const messages=await native.messages(conversation);if(!closed&&epoch===(eventEpoch.current[conversation]??0))setAllMessages(old=>({...old,[conversation]:messages}));}}).catch(()=>{});},15000);return()=>{closed=true;clearInterval(timer);};},[conversation,refresh]);
  useEffect(()=>{const viewport=window.visualViewport;const resize=()=>document.documentElement.style.setProperty('--viewport-height',`${viewport?.height??window.innerHeight}px`);resize();viewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);return()=>{viewport?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);};},[]);
  useEffect(()=>{

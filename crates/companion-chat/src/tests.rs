@@ -1139,3 +1139,65 @@ async fn diary_is_composed_by_the_provider_then_recalled_by_the_actual_chat_tool
         .unwrap();
     assert_eq!(evidence["items"], json!([]));
 }
+
+#[tokio::test]
+async fn a_standalone_android_diary_uses_its_foreground_signal() {
+    use companion_core::companion::agent::EvidenceQuery;
+    let (endpoint, calls, task) = server(vec![success(
+        r#"{"write":true,"title":"夏天的雨声","body":"我听她聊起了窗边的夏雨。"}"#,
+    )])
+    .await;
+    let (service, _) = service(endpoint);
+    let now = companion_core::chat::now_ms() + 2000;
+    let persona = {
+        let mut store = service.store.lock().unwrap();
+        store.set_device_platform("android").unwrap();
+        let persona = store.personas().unwrap().remove(0);
+        let turn = input(
+            &persona.main_conversation_id,
+            "我上午还特地录了从窗边传来的夏天雨声。",
+        );
+        store.begin_chat(&turn, &ChatSettings::default()).unwrap();
+        store
+            .finish_chat(
+                &turn.request_id,
+                "那段雨声留得很清楚。",
+                "complete",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        store.request_diary(&persona.id, now).unwrap();
+        store.record_life_presence(now, false).unwrap();
+        persona
+    };
+    service.diary_tick_if_focused(now).await.unwrap();
+    assert!(calls.lock().unwrap().is_empty());
+    service
+        .store
+        .lock()
+        .unwrap()
+        .record_life_presence(now, true)
+        .unwrap();
+    service.diary_tick_if_focused(now + 46_000).await.unwrap();
+    assert!(calls.lock().unwrap().is_empty());
+    service
+        .store
+        .lock()
+        .unwrap()
+        .record_life_presence(now + 60_000, true)
+        .unwrap();
+    service.diary_tick_if_focused(now + 60_000).await.unwrap();
+    task.await.unwrap();
+    assert_eq!(
+        service
+            .store
+            .lock()
+            .unwrap()
+            .list_diary(&persona.id, &EvidenceQuery::default())
+            .unwrap()[0]
+            .title,
+        "夏天的雨声"
+    );
+}
