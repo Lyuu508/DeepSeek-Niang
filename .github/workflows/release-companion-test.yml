@@ -108,7 +108,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.authorize.outputs.windows }}
           run-id: ${{ needs.authorize.outputs.run }}
@@ -162,7 +162,7 @@ jobs:
           cmdline-tools-version: '12266719'
           packages: 'build-tools;36.0.0'
           log-accepted-android-sdk-licenses: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.authorize.outputs.android }}
           run-id: ${{ needs.authorize.outputs.run }}
@@ -204,11 +204,11 @@ jobs:
           ref: ${{ needs.authorize.outputs.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: signed-*-0.0.10-*
           path: ${{ runner.temp }}/signed-artifacts
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.authorize.outputs.tests }}
           run-id: ${{ needs.authorize.outputs.run }}
