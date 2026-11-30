@@ -56,6 +56,8 @@ pub(crate) const TABLES: &[(&str, &str)] = &[
     ("companion_memory_context", "memory_id"),
     ("companion_bond_events", "id"),
     ("companion_mood_events", "id"),
+    ("companion_diary_requests", "id"),
+    ("companion_diary", "id"),
     ("companion_proactive", "id"),
     ("companion_receipts", "proactive_id,device_id"),
 ];
@@ -112,6 +114,11 @@ fn object_expr(cols: &[String], prefix: &str) -> String {
             .join(",")
     )
 }
+fn diary_opt_in(prefix: &str) -> String {
+    format!(
+        "coalesce(json_extract((SELECT config_json FROM companion_preferences WHERE persona_id=coalesce((SELECT canonical_id FROM persona_links WHERE alias_id={prefix}.persona_id),{prefix}.persona_id)), '$.diary_sync'),0)=1"
+    )
+}
 pub(crate) fn install_capture(db: &Connection) -> Result<()> {
     for (table, _) in TABLES {
         let cols = columns(db, table)?;
@@ -141,7 +148,22 @@ pub(crate) fn install_capture(db: &Connection) -> Result<()> {
                 "task_checkpoints" => format!(
                     " AND EXISTS(SELECT 1 FROM task_queue WHERE id={prefix}.task_id AND kind<>'local_video')"
                 ),
+                "api_usage_records" => format!(" AND {prefix}.activity<>'diary'"),
+                "companion_diary" if op == "DELETE" => " AND 0".into(),
+                "companion_diary" => format!(
+                    " AND new.sync_allowed=1 AND (new.deleted=1 OR ({}))",
+                    diary_opt_in("new")
+                ),
+                "companion_diary_requests" if op == "DELETE" => " AND 0".into(),
+                "companion_diary_requests" => format!(" AND {}", diary_opt_in("new")),
                 _ => String::new(),
+            };
+            let diary_previous =
+                format!("CASE WHEN new.deleted=1 OR old.sync_allowed=0 THEN NULL ELSE {old} END");
+            let before = if *table == "companion_diary" && op == "UPDATE" {
+                diary_previous.as_str()
+            } else {
+                before
             };
             let guard = if op == "DELETE" {
                 if *table == "application_settings" {
@@ -244,7 +266,7 @@ pub struct Peer {
 impl Store {
     pub fn lan_outbox_count(&self) -> Result<i64> {
         Ok(self.conn.query_row(
-            "SELECT (SELECT count(*) FROM lan_outbox)+(SELECT count(*) FROM lan_erasure_queue)",
+            "SELECT (SELECT count(*) FROM lan_outbox)+(SELECT count(*) FROM lan_erasure_queue)+(SELECT count(*) FROM lan_diary_erasure_queue)",
             [],
             |r| r.get(0),
         )?)
@@ -327,7 +349,8 @@ impl Store {
         let tx = self.conn.transaction()?;
         let erasures = {
             let mut s = tx.prepare(
-                "SELECT e.id,e.seq,e.clock,q.persona_id,q.wire_sha256 FROM lan_erasure_queue q
+                "SELECT e.id,e.seq,e.clock,q.persona_id,q.wire_sha256 FROM
+                (SELECT * FROM lan_erasure_queue UNION ALL SELECT * FROM lan_diary_erasure_queue) q
                 JOIN lan_events e ON e.id=q.event_id WHERE e.origin=?1 ORDER BY e.seq LIMIT 512",
             )?;
             s.query_map([&self.device_id], |r| {
@@ -361,10 +384,12 @@ impl Store {
                 "UPDATE lan_events SET wire=?2 WHERE id=?1",
                 params![masked.id, serde_json::to_string(&masked)?],
             )?;
-            tx.execute(
-                "DELETE FROM lan_erasure_queue WHERE event_id=?1",
-                [&masked.id],
-            )?;
+            for queue in ["lan_erasure_queue", "lan_diary_erasure_queue"] {
+                tx.execute(
+                    &format!("DELETE FROM {queue} WHERE event_id=?1"),
+                    [&masked.id],
+                )?;
+            }
         }
         if !tx.query_row("SELECT initialized FROM lan_control WHERE id=1", [], |r| {
             r.get::<_, bool>(0)
@@ -373,6 +398,14 @@ impl Store {
             for (table, _) in TABLES {
                 let cols = columns(&tx, table)?;
                 let expr = object_expr(&cols, "t");
+                let diary_filter = format!(
+                    " WHERE t.sync_allowed=1 AND (t.deleted=1 OR ({}))",
+                    diary_opt_in("t")
+                );
+                let diary_requests = format!(
+                    " WHERE t.device_id=(SELECT id FROM devices WHERE trust_state='local') AND {}",
+                    diary_opt_in("t")
+                );
                 let filter = match *table {
                     "application_settings" => {
                         " WHERE t.scope='profile' AND t.device_id='' AND t.key IN ('theme','language')"
@@ -383,6 +416,9 @@ impl Store {
                     "chat_turn_choices" => {
                         " WHERE EXISTS(SELECT 1 FROM chat_generations WHERE id=t.selected_generation_id AND state NOT IN ('sending','generating'))"
                     }
+                    "api_usage_records" => " WHERE t.activity<>'diary'",
+                    "companion_diary" => diary_filter.as_str(),
+                    "companion_diary_requests" => diary_requests.as_str(),
                     "task_queue" => " WHERE t.kind<>'local_video'",
                     "task_checkpoints" => {
                         " WHERE EXISTS(SELECT 1 FROM task_queue WHERE id=t.task_id AND kind<>'local_video')"
@@ -636,9 +672,13 @@ impl Store {
                 )?;
             } else {
                 validate_row(&tx, e, &self.device_id)?;
-                merge_cells(&tx, e)?;
-                project(&tx, e)?;
-                save_event(&tx, e)?;
+                if e.table == "companion_diary" {
+                    import_diary(&tx, e)?;
+                } else {
+                    merge_cells(&tx, e)?;
+                    project(&tx, e)?;
+                    save_event(&tx, e)?;
+                }
             }
             let observed = e
                 .clock
@@ -684,6 +724,54 @@ fn erased_digest(wire: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn redact_diary(db: &Connection, id: &str, persona: &str) -> Result<()> {
+    let key = json!([id]).to_string();
+    db.execute("DELETE FROM lan_outbox WHERE table_name='companion_diary' AND json_extract(after_json,'$.id')=?1 AND json_extract(after_json,'$.deleted')=0", [id])?;
+    for table in ["lan_cells", "lan_conflicts"] {
+        db.execute(
+            &format!("DELETE FROM {table} WHERE table_name='companion_diary' AND row_key=?1"),
+            [&key],
+        )?;
+    }
+    recycle::redact_events(
+        db,
+        persona,
+        "json_extract(e.wire,'$.table')='companion_diary' AND json_extract(e.wire,'$.key')=?1 AND json_extract(e.wire,'$.row.deleted')=0",
+        &key,
+        true,
+    )
+}
+fn import_diary(db: &Connection, e: &Change) -> Result<()> {
+    let deleted: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM companion_diary WHERE id=?1 AND deleted=1)",
+        [to_sql(&e.row["id"])],
+        |row| row.get(0),
+    )?;
+    if e.row["deleted"] == json!(0) && deleted {
+        // Keep the sequence without retaining the contents of a stale journal.
+        db.execute(
+            "INSERT INTO lan_events(id,origin,seq,clock,wire) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                e.id,
+                e.origin,
+                e.seq,
+                e.clock,
+                recycle::erased_wire(&sha256_hex(serde_json::to_string(e)?.as_bytes()))
+            ],
+        )?;
+        return Ok(());
+    }
+    if e.row["deleted"] == json!(1) {
+        redact_diary(
+            db,
+            e.row["id"].as_str().ok_or(Error::Untrusted)?,
+            e.row["persona_id"].as_str().ok_or(Error::Untrusted)?,
+        )?;
+    }
+    merge_cells(db, e)?;
+    project(db, e)?;
+    save_event(db, e)
+}
 fn import_lifecycle(db: &Connection, event: &Change) -> Result<()> {
     let next: Decision = serde_json::from_value(event.row.clone())?;
     recycle::validate_decision(db, &next)?;
@@ -793,12 +881,18 @@ fn legacy_default(table: &str, column: &str) -> Option<Value> {
     match (table, column) {
         ("personas", "avatar_resource") => Some(json!("deepseek-niang")),
         ("api_usage_records", "purpose") => Some(json!("chat")),
+        ("api_usage_records", "model_requests") => Some(json!(1)),
+        ("api_usage_records", "activity") => Some(json!("")),
+        ("api_usage_records", "cache_hit_tokens" | "cache_miss_tokens" | "reasoning_tokens") => {
+            Some(Value::Null)
+        }
         ("life_plans", "host_device_id")
         | ("companion_activities", "task_id" | "plan_id")
         | ("companion_memory_meta", "source_life_event_id") => Some(Value::Null),
-        ("companion_proactive", "source_memory_id" | "source_memory_revision" | "intent") => {
-            Some(Value::Null)
-        }
+        (
+            "companion_proactive",
+            "source_memory_id" | "source_memory_revision" | "intent" | "source_diary_id",
+        ) => Some(Value::Null),
         ("life_plans", "state") => Some(json!("active")),
         ("life_plans", "created_at_ms" | "next_due_at_ms")
         | ("companion_activities", "elapsed_ms" | "progress_milli" | "checkpoint_seq")
@@ -915,8 +1009,38 @@ fn validate_row(db: &Connection, e: &Change, local: &str) -> Result<()> {
             }
         }
     }
-    if e.table == "companion_receipts" && e.row["device_id"] != e.origin {
+    if matches!(
+        e.table.as_str(),
+        "companion_receipts" | "companion_diary_requests"
+    ) && e.row["device_id"] != e.origin
+    {
         return Err(Error::Untrusted);
+    }
+    if e.table == "companion_diary" {
+        let r = &e.row;
+        let initial = db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM companion_diary WHERE id=?1)",
+            [to_sql(&r["id"])],
+            |row| row.get::<_, bool>(0),
+        )?;
+        let tombstone = r["deleted"] == json!(1);
+        let references: Vec<Uuid> =
+            serde_json::from_str(r["related_ids_json"].as_str().ok_or(Error::Untrusted)?)?;
+        let persona = r["persona_id"].as_str().ok_or(Error::Untrusted)?;
+        let source = r["source_id"].as_str().ok_or(Error::Untrusted)?;
+        let kind = r["source_kind"].as_str().ok_or(Error::Untrusted)?;
+        if e.deleted || r["sync_allowed"] != json!(1) || references.len()>4
+            || (tombstone && !references.is_empty())
+            || r["id"] != crate::companion::stable_id("diary", &format!("{kind}/{source}"))
+            || (tombstone && (e.fields != flat || ["title", "body", "source_label", "virtual_interest"].iter().any(|k| r[*k] != "")))
+            || (initial && !tombstone && (r["author_device_id"] != e.origin
+                || !db.query_row("SELECT EXISTS(SELECT 1 FROM companion_hosts WHERE persona_id=?1 AND device_id=?2)
+                       OR (NOT EXISTS(SELECT 1 FROM companion_hosts WHERE persona_id=?1)
+                       AND EXISTS(SELECT 1 FROM devices WHERE id=?2 AND platform='android'))",
+                   params![persona,e.origin], |row| row.get::<_,bool>(0))?))
+        {
+            return Err(Error::Untrusted);
+        }
     }
     if e.table == "life_plans"
         && e.row.get("host_device_id").is_some_and(|v| !v.is_null())
@@ -1091,12 +1215,21 @@ fn validate_row(db: &Connection, e: &Change, local: &str) -> Result<()> {
                     "source_life_event_id",
                     "source_memory_id",
                     "source_memory_revision",
+                    "source_diary_id",
                     "authority_device_id",
                     "host_device_id",
                     "source_device_id",
                     "canonical_id",
                 ]
-                .contains(&f.as_str()))
+                .contains(&f.as_str())
+                || (e.table == "companion_diary"
+                    && [
+                        "author_device_id",
+                        "source_kind",
+                        "source_id",
+                        "created_at_ms",
+                    ]
+                    .contains(&f.as_str())))
     }) {
         let existing: Option<SqlValue> = db
             .query_row(

@@ -1053,3 +1053,279 @@ fn v6_chat_archive_migration_backs_up_original_rows_and_rolls_back_atomically() 
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn diary_uses_observed_video_virtual_activity_and_silence_under_one_budget() {
+    use super::{agent::EvidenceQuery, diary::DiaryChange, meter::ModelMeter};
+    use crate::video_device::VideoDeviceSlot;
+    let tmp = tempfile::tempdir().unwrap();
+    let database = tmp.path().join("diary-test.sqlite");
+    let mut store = Store::open(&database).unwrap();
+    let persona = store.profile_id.clone();
+    store.set_device_platform("windows").unwrap();
+    let now = crate::chat::now_ms();
+    let mut prefs = store.companion_preferences(&persona).unwrap();
+    prefs.life_enabled = false;
+    prefs.diary_enabled = true;
+    prefs.proactive_token_budget = 20_000;
+    store.save_companion_preferences(&persona, &prefs).unwrap();
+    store.advance_life_deferred(now, 1000).unwrap();
+    assert!(store.prepare_diary(now).unwrap().is_none());
+    let video = Uuid::new_v4().to_string();
+    store.write_video_device(VideoDeviceSlot::Analysis(&persona),Some(json!({
+        "id":video,"evidence_at_ms":now,"plan":{"mode":"frames"},
+        "evidence":{"observations":[{"scene":"从样帧看到海龟贴近白色珊瑚"}],"limitations":"样帧没有音频"}
+    }))).unwrap();
+    let tool = store.prepare_diary(now + 500).unwrap().unwrap();
+    assert!(tool.prompt[1].content.contains("海龟贴近白色珊瑚"));
+    assert!(tool.prompt[1].content.contains("用户授权的抽样画面"));
+    assert!(store.finish_diary(&tool,now+1000,r#"{"write":true,"title":"白色珊瑚","body":"我从授权的样帧里看见海龟靠近珊瑚。","virtual_interest":"海洋生物"}"#,&ModelMeter::default(),false).unwrap());
+    let too_soon = now + 40 * 60_000;
+    assert!(store.prepare_diary(too_soon).unwrap().is_none());
+    let later = now + 3600000;
+    prefs.life_enabled = true;
+    prefs.preferred_activity = "read".into();
+    store.save_companion_preferences(&persona, &prefs).unwrap();
+    store
+        .create_life_plan(
+            &persona,
+            &super::living::LifePlanInput {
+                name: "海底生物的虚拟观察计划".into(),
+                kind: "read".into(),
+                steps: 1,
+                duration_ms: 60_000,
+            },
+            later,
+        )
+        .unwrap();
+    for advance in [0, 30_000, 60_000, 90_000, 120_000, 150_000, 180_000] {
+        store
+            .advance_life_deferred(later + advance, 2_000 + advance)
+            .unwrap();
+    }
+    let virtual_job = store.prepare_diary(later + 180_001).unwrap().unwrap();
+    assert!(virtual_job.prompt[1].content.contains("虚拟生活活动"));
+    assert!(store.finish_diary(&virtual_job,later+180_002,r#"{"write":true,"title":"想了解海底生物","body":"在虚拟书房翻了翻课题提纲。","virtual_interest":"海洋生物"}"#,&ModelMeter::default(),false).unwrap());
+    let two = store
+        .list_diary(&persona, &EvidenceQuery::default())
+        .unwrap();
+    assert_eq!(
+        two.iter()
+            .map(|v| v.source_kind.as_str())
+            .collect::<Vec<_>>(),
+        ["virtual", "tool"]
+    );
+    for entry in &two {
+        store
+            .change_diary(
+                &persona,
+                &entry.id,
+                &DiaryChange {
+                    allow_chat: Some(true),
+                    ..Default::default()
+                },
+                later + 180_003,
+            )
+            .unwrap();
+    }
+    let interests = store.persona_interest_evidence(&persona).unwrap();
+    assert!(
+        interests
+            .iter()
+            .any(|value| value["topic"] == "海洋生物" && value["observations"] == 2)
+    );
+    let future = later + 3_600_000;
+    chat(&mut store, &persona, "今天和你讨论了阳台上的空花盆。");
+    let quiet = store.prepare_diary(future).unwrap().unwrap();
+    assert!(
+        !store
+            .finish_diary(
+                &quiet,
+                future,
+                r#"{"write":false}"#,
+                &ModelMeter::default(),
+                false
+            )
+            .unwrap()
+    );
+    assert!(store.prepare_diary(future + 3_600_000).unwrap().is_none());
+    drop(store);
+    let store = Store::open(&database).unwrap();
+    let entries = store
+        .list_diary(
+            &persona,
+            &EvidenceQuery {
+                query: "白色珊瑚".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].source_id, video);
+    assert_eq!(store.diagnostics().unwrap().integrity, "ok");
+    assert!(
+        store
+            .export_diary(&persona, &EvidenceQuery::default())
+            .unwrap()
+            .contains("deepseek-niang-diary-v1")
+    );
+}
+
+#[test]
+fn diary_can_drive_an_authorized_proactive_reply_at_most_once() {
+    use super::{agent::EvidenceQuery, diary::DiaryChange, meter::ModelMeter};
+    let mut store = Store::open(":memory:").unwrap();
+    store.set_device_platform("windows").unwrap();
+    let p = store.profile_id.clone();
+    let now = crate::chat::now_ms() + 2000;
+    let mut prefs = store.companion_preferences(&p).unwrap();
+    prefs.life_enabled = false;
+    prefs.diary_enabled = true;
+    prefs.proactive_enabled = true;
+    prefs.proactive_model_enabled = true;
+    prefs.quiet_start_minute = 0;
+    prefs.quiet_end_minute = 0;
+    prefs.proactive_token_budget = 16000;
+    store.save_companion_preferences(&p, &prefs).unwrap();
+    chat(&mut store, &p, "海边市集的蓝染布纹理很漂亮，上次想一起看。");
+    store.advance_life_deferred(now, 10000).unwrap();
+    let job = store.prepare_diary(now).unwrap().unwrap();
+    assert!(
+        store
+            .finish_diary(
+                &job,
+                now,
+                r#"{"write":true,"title":"蓝染纹理","body":"我还想找时间再聊聊市集的蓝染布。"}"#,
+                &ModelMeter::default(),
+                false
+            )
+            .unwrap()
+    );
+    let diary = store
+        .list_diary(&p, &EvidenceQuery::default())
+        .unwrap()
+        .remove(0);
+    let share_time = now + 3_600_001;
+    store.stage_memory_recollection(share_time).unwrap();
+    assert!(
+        store
+            .next_proactive_target(share_time, true)
+            .unwrap()
+            .is_none()
+    );
+    store
+        .change_diary(
+            &p,
+            &diary.id,
+            &DiaryChange {
+                allow_proactive: Some(true),
+                ..Default::default()
+            },
+            share_time,
+        )
+        .unwrap();
+    store.stage_memory_recollection(share_time).unwrap();
+    let (_, id, uses_model) = store
+        .next_proactive_target(share_time, true)
+        .unwrap()
+        .unwrap();
+    assert!(uses_model);
+    let job = store
+        .prepare_proactive_candidate(share_time, 25_000, Some(&id))
+        .unwrap()
+        .unwrap();
+    assert!(job.prompt[1].content.contains("市集的蓝染布"));
+    assert!(
+        store
+            .finish_proactive_share(
+                &job,
+                share_time + 500,
+                25_500,
+                r#"{"send":true,"intent":"share_diary","message":"我突然想起你说的市集蓝染布。"}"#,
+                None,
+                None
+            )
+            .unwrap()
+    );
+    store
+        .stage_memory_recollection(share_time + 900_000)
+        .unwrap();
+    assert!(
+        store
+            .next_proactive_target(share_time + 900_000, true)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.life_snapshot(&p, share_time + 501).unwrap()["proactive_messages"][0]["source_diary_id"],
+        diary.id
+    );
+    assert_eq!(
+        store.list_diary(&p, &EvidenceQuery::default()).unwrap()[0].shared_at_ms,
+        Some(share_time + 500)
+    );
+}
+
+#[test]
+fn date_scoped_lookup_finds_an_old_detail_in_a_large_archive() {
+    use super::agent::{EvidenceQuery, EvidenceSource};
+    let mut store = Store::open(":memory:").unwrap();
+    let p = store.profile_id.clone();
+    let now = crate::chat::now_ms();
+    let month_ago = now - 30 * intelligence::DAY_MS;
+    let shared_id = Uuid::new_v4().to_string();
+    let another = store.create_persona("另一位", "平静").unwrap();
+    let tx = store.conn.transaction().unwrap();
+    for number in 0..2400 {
+        let id = Uuid::new_v4().to_string();
+        Store::append_in(&tx,&store.device_id,&p,Entity::Message,&id,crate::event::Operation::Put,
+            json!({"conversation_id":p,"role":"user","content":format!("附近的图书馆记录第 {number} 期蓝鲸节目"),
+                "created_at_ms":month_ago+i64::from(number)*1000})).unwrap();
+    }
+    Store::append_in(&tx,&store.device_id,&p,Entity::Message,&shared_id,crate::event::Operation::Put,
+        json!({"conversation_id":p,"role":"user","content":"顺便说一下，社区电台的木管合奏是在旧码头录的。",
+            "created_at_ms":month_ago+500})).unwrap();
+    Store::append_in(&tx,&store.device_id,&p,Entity::Message,&Uuid::new_v4().to_string(),crate::event::Operation::Put,
+        json!({"conversation_id":another.main_conversation_id,"role":"user","content":"木管合奏录在别的码头，这是另一人格的对话。",
+            "created_at_ms":month_ago+500})).unwrap();
+    tx.commit().unwrap();
+    let started = std::time::Instant::now();
+    let query = EvidenceQuery {
+        source: EvidenceSource::History,
+        query: "木管合奏".into(),
+        from_ms: Some(month_ago),
+        until_ms: Some(month_ago + 1000),
+        related: true,
+    };
+    let result = store
+        .lookup_agent_evidence(&p, &query, true, None, 4500)
+        .unwrap();
+    eprintln!(
+        "fixture history=2402 hits={} lookup_ms={}",
+        result["items"].as_array().unwrap().len(),
+        started.elapsed().as_millis()
+    );
+    assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    assert_eq!(result["items"][0]["id"], shared_id);
+    assert!(
+        result["items"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("旧码头")
+    );
+    assert_eq!(
+        store
+            .lookup_agent_evidence(&p, &query, false, None, 4500)
+            .unwrap()["items"],
+        json!([])
+    );
+    let mut preferences = store.companion_preferences(&p).unwrap();
+    preferences.memory_tools = false;
+    store.save_companion_preferences(&p, &preferences).unwrap();
+    assert_eq!(
+        store
+            .lookup_agent_evidence(&p, &query, true, None, 4500)
+            .unwrap()["state"],
+        "permission_disabled"
+    );
+}

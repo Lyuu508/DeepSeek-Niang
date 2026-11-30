@@ -32,6 +32,15 @@ async function configure(page){await settings(page);await setting(page,'API 配�
  await check('regeneration keeps one user turn and preserves reply variants',async()=>{await page.getByRole('button',{name:/重新生成/}).click();await page.locator('.message.assistant[data-state="complete"]').waitFor();assert.equal(await page.locator('.message.user').count(),1);await page.getByRole('button',{name:/查看历史回复/}).click();assert.equal(await page.locator('.message.assistant').count(),2);await page.getByRole('button',{name:'收起历史回复',exact:true}).click();});
  await check('network failure is labeled simulated and retains input',async()=>{await page.getByLabel('发送给当前人格的消息').fill('触发错误');await page.getByRole('button',{name:'发送消息',exact:true}).click();await page.locator('.message.assistant[data-state="failed"]').waitFor();assert.match(await page.getByRole('alert').innerText(),/模拟测试：网络连接失败/);assert.equal(await page.locator('.message.user').count(),2);await page.getByRole('button',{name:'关闭错误提示',exact:true}).click();});
  await check('memory A is saved under A',async()=>{await page.getByRole('button',{name:'本地数据',exact:true}).click();await page.getByLabel('记忆内容').fill('人格A的独立记忆');await page.getByRole('button',{name:'保存记忆',exact:true}).click();await page.locator('.memory').filter({hasText:'人格A的独立记忆'}).waitFor();});
+ await check('diary is a separate responsive notebook with calendar and no fake entries',async()=>{
+  await page.getByRole('button',{name:'她的日记本',exact:true}).click();
+  await page.getByRole('heading',{name:'她的日记本',exact:true}).waitFor();
+  await page.getByRole('button',{name:'日历',exact:true}).click();
+  assert(await page.getByLabel('日记日期').inputValue());
+  assert.equal(await page.locator('.diary-card').count(),0);
+  assert(await page.getByRole('button',{name:'请她写一篇',exact:true}).isDisabled());
+  await page.screenshot({path:path.join(artifact,'diary-desktop-preview.png'),animations:'disabled'});
+ });
  await check('creating persona B automatically creates an empty independent permanent space',async()=>{await page.getByRole('button',{name:'人格管理',exact:true}).click();await page.getByLabel('人格名称',{exact:true}).fill('测试角色B');await page.getByLabel('独立人物设定',{exact:true}).fill('理性，安静，喜欢天文。');await page.getByRole('button',{name:'创建人格并进入聊天',exact:true}).click();await page.waitForFunction(()=>document.querySelector('header strong')?.textContent==='测试角色B');assert.equal(await page.locator('.persona-list button').count(),2);assert.equal(await page.locator('.message.user').count(),0);assert.match(await page.locator('.companion-card').innerText(),/主人/);assert.equal((await page.locator('.usage-count').innerText()).replace(/\s/g,''),'0次生成');});
  await check('B cannot see A memory; B memory survives switches independently',async()=>{await page.getByRole('button',{name:'本地数据',exact:true}).click();assert.equal(await page.locator('.memory').count(),0);await page.getByLabel('记忆内容').fill('人格B的独立记忆');await page.getByRole('button',{name:'保存记忆',exact:true}).click();await page.locator('.memory').filter({hasText:'人格B的独立记忆'}).waitFor();await switchTo(page,'DeepSeek娘');await page.getByRole('button',{name:'本地数据',exact:true}).click();await page.locator('.memory').filter({hasText:'人格A的独立记忆'}).waitFor();assert.equal(await page.getByText('人格B的独立记忆',{exact:true}).count(),0);await chat(page);assert.equal(await page.locator('.message.user').count(),2);assert.equal(await page.locator('.persona-list button[aria-current="true"]').getAttribute('data-persona-id'),defaultId);});
  await check('switching during generation retains reply and usage under its original persona',async()=>{await page.getByLabel('发送给当前人格的消息').fill('生成中切换人格');await page.getByRole('button',{name:'发送消息',exact:true}).click();await page.locator('.message.assistant[data-state="generating"]').waitFor();await switchTo(page,'测试角色B');await page.getByRole('button',{name:'发送消息',exact:true}).waitFor();assert.equal(await page.locator('.message.user').count(),0);assert.equal((await page.locator('.usage-count').innerText()).replace(/\s/g,''),'0次生成');await switchTo(page,'DeepSeek娘');assert.equal(await page.locator('.message.user').count(),3);assert.match((await page.locator('.message.assistant').last().innerText()),/DeepSeek娘/);});
@@ -42,6 +51,15 @@ async function configure(page){await settings(page);await setting(page,'API 配�
  const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const phone=await mobile.newPage();const mobileErrors=[];phone.on('pageerror',e=>mobileErrors.push(e.message));await phone.goto(base+'/?test=mock',{waitUntil:'networkidle'});
  await check('mobile persona menu and Enter newline with tap send',async()=>{await configure(phone);await chat(phone);const input=phone.getByLabel('发送给当前人格的消息');await input.fill('手机输入');await input.press('Enter');assert.equal(await input.inputValue(),'手机输入\n');assert.equal(await phone.locator('.message.user').count(),0);await phone.getByRole('button',{name:'发送消息',exact:true}).click();await phone.locator('.message.assistant[data-state="complete"]').waitFor();assert(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(mobileErrors,[]);});
  await phone.screenshot({path:path.join(artifact,'persona-mobile-mock.png'),fullPage:true,animations:'disabled'});
+ await check('diary fits the Android-sized viewport with touch navigation',async()=>{
+  await menu(phone);
+  await phone.getByRole('button',{name:'本地数据',exact:true}).click();
+  await phone.getByRole('button',{name:'她的日记本',exact:true}).click();
+  await phone.getByRole('heading',{name:'她的日记本',exact:true}).waitFor();
+  assert(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await phone.screenshot({path:path.join(artifact,'diary-mobile-preview.png'),animations:'disabled'});
+ });
+
  await check('a delayed history snapshot cannot overwrite a completed stream after persona switching',async()=>{
   const delayed=await context.newPage();await delayed.goto(base+'/?test=mock&read-delay=1800',{waitUntil:'networkidle'});
   await delayed.waitForFunction(()=>document.querySelector('#chat-input')?.disabled===false);
@@ -143,7 +161,7 @@ async function configure(page){await settings(page);await setting(page,'API 配�
   await page.getByLabel('开启主动消息',{exact:true}).check();await page.getByLabel('主动消息最小间隔').fill('180');await page.getByLabel('主动消息每日上限').fill('1');
   await page.getByRole('button',{name:'保存陪伴设置',exact:true}).click();await page.getByText('陪伴设置已保存，配对设备同步后生效。',{exact:true}).waitFor();
   await chat(page);await page.getByRole('navigation',{name:'人格侧栏功能'}).getByRole('button',{name:'关系与日常',exact:true}).click();assert(await page.getByLabel('开启主动消息',{exact:true}).isChecked());
-  assert.equal(await page.getByLabel('主动消息每日上限').inputValue(),'1');assert.match(await page.locator('.companion-content').innerText(),/不执行网页浏览或媒体理解/);
+  assert.equal(await page.getByLabel('主动消息每日上限').inputValue(),'1');assert.match(await page.locator('.companion-content').innerText(),/此处展示角色的虚拟日程/);
   await page.locator('.page-scroll').evaluate(el=>{el.scrollTop=0;});await page.screenshot({path:path.join(artifact,'phase3-companion-desktop-ui-fixture.png'),animations:'disabled'});
  });
  await check('stage4 life panels keep evidence and offline state visible',async()=>{

@@ -252,6 +252,7 @@ async fn video_cloud_sends_visual_input_only_to_qwen_and_retries_the_deepseek_an
         duration_ms: 2000,
         plan,
         evidence: None,
+        evidence_at_ms: None,
         answer: None,
     };
     assert!(
@@ -959,4 +960,182 @@ async fn cancelling_the_pending_share_does_not_make_a_provider_request() {
     assert_eq!(delayed.await.unwrap().unwrap(), 0);
     assert!(requests.lock().unwrap().is_empty());
     task.abort();
+}
+
+fn lookup_plan(id: &str, args: &str) -> Plan {
+    let data = [
+        json!({"choices":[{"index":0,"delta":{"reasoning_content":"fixture opaque reasoning","tool_calls":[{
+            "index":0,"id":id,"type":"function","function":{"name":"lookup_memory","arguments":""}}]},"finish_reason":null}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":args}}]},"finish_reason":null}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],
+            "usage":{"prompt_tokens":12,"completion_tokens":6,"total_tokens":18,"prompt_cache_hit_tokens":5,
+                "prompt_cache_miss_tokens":7,"completion_tokens_details":{"reasoning_tokens":3}}}),
+    ];
+    let mut plan = success("");
+    plan.body = (data
+        .into_iter()
+        .map(|object| format!("data: {object}\n\n"))
+        .collect::<String>()
+        + "data: [DONE]\n\n")
+        .into_bytes();
+    plan
+}
+
+#[tokio::test]
+async fn diary_is_composed_by_the_provider_then_recalled_by_the_actual_chat_tool() {
+    use companion_core::companion::{agent::EvidenceQuery, diary::DiaryChange};
+    let (endpoint, calls, server_task) = server(vec![
+        success(r#"{"write":true,"title":"海岸电台","body":"我记下那段海岸电台的谈话。海边的声音让我想起了鲸鱼。","virtual_interest":"海洋广播"}"#),
+        lookup_plan("week_1",r#"{"query":"海岸电台","source":"diary"}"#),
+        lookup_plan("week_2",r#"{"source":"diary","query":"海岸电台"}"#),
+        success("海岸电台的对话在我的日记里留了一笔。"),
+    ]).await;
+    let (service, _) = service(endpoint);
+    let now = companion_core::chat::now_ms();
+    let (persona, thread) = {
+        let mut store = service.store.lock().unwrap();
+        store.set_device_platform("windows").unwrap();
+        let persona = store.personas().unwrap().remove(0);
+        let thread = persona.main_conversation_id.clone();
+        let mut preferences = store.companion_preferences(&persona.id).unwrap();
+        preferences.diary_enabled = true;
+        preferences.life_enabled = false;
+        preferences.automatic_memory = false;
+        preferences.proactive_token_budget = 12000;
+        store
+            .save_companion_preferences(&persona.id, &preferences)
+            .unwrap();
+        let turn = input(&thread, "周末我和你聊起了海岸电台的录音，潮声真的很清楚。");
+        store.begin_chat(&turn, &ChatSettings::default()).unwrap();
+        store
+            .finish_chat(
+                &turn.request_id,
+                "潮声这么清楚，很值得听。",
+                "complete",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        (persona, thread)
+    };
+    let tick_time = now + 1000;
+    service
+        .life_tick_delayed(tick_time, 1000, true)
+        .await
+        .unwrap();
+    let diary = {
+        let mut store = service.store.lock().unwrap();
+        let entry = store
+            .list_diary(&persona.id, &EvidenceQuery::default())
+            .unwrap()
+            .remove(0);
+        assert_eq!(entry.source_kind, "chat");
+        assert_eq!(entry.title, "海岸电台");
+        assert!(!entry.allow_chat && !entry.allow_proactive && !entry.sync_allowed);
+        let other = store.create_persona("另一位", "简洁").unwrap();
+        assert!(
+            store
+                .list_diary(&other.id, &EvidenceQuery::default())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .change_diary(
+                    &other.id,
+                    &entry.id,
+                    &DiaryChange {
+                        delete: true,
+                        ..Default::default()
+                    },
+                    tick_time
+                )
+                .is_err()
+        );
+        store
+            .change_diary(
+                &persona.id,
+                &entry.id,
+                &DiaryChange {
+                    allow_chat: Some(true),
+                    ..Default::default()
+                },
+                tick_time,
+            )
+            .unwrap();
+        entry
+    };
+    let (observe, mut events) = observer();
+    service
+        .start(input(&thread, "你记得那次海岸电台的日记吗？"), observe)
+        .unwrap();
+    let response = final_event(&mut events).await;
+    assert_eq!(response.content, "海岸电台的对话在我的日记里留了一笔。");
+    server_task.await.unwrap();
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 4);
+        assert_eq!(calls[0].body["response_format"]["type"], "json_object");
+        assert!(calls[0].body.to_string().contains("潮声真的很清楚"));
+        assert_eq!(
+            calls[1].body["tools"][0]["function"]["name"],
+            "lookup_memory"
+        );
+        assert!(
+            calls[2]
+                .body
+                .to_string()
+                .contains("persona_diary_reflection")
+        );
+        assert!(
+            calls[2]
+                .body
+                .to_string()
+                .contains("海边的声音让我想起了鲸鱼")
+        );
+        assert!(calls[3].body.to_string().contains("query_already_used"));
+        assert_eq!(calls[3].body["tool_choice"], "none");
+        assert!(!response.content.contains("opaque"));
+    }
+    let mut store = service.store.lock().unwrap();
+    let snapshot = store
+        .companion_snapshot(&persona.id, companion_core::chat::now_ms() + 2000)
+        .unwrap();
+    let rows = snapshot["meter"]["rows"].as_array().unwrap();
+    let measured = rows
+        .iter()
+        .find(|row| row["purpose"] == "memory_tool")
+        .unwrap();
+    assert_eq!(measured["requests"], 3);
+    assert_eq!(measured["input"], 33);
+    let journal = rows.iter().find(|row| row["purpose"] == "diary").unwrap();
+    assert_eq!(journal["requests"], 1);
+    assert_eq!(journal["output"], 3);
+    assert!(journal["estimated_micros"].is_null());
+    store
+        .change_diary(
+            &persona.id,
+            &diary.id,
+            &DiaryChange {
+                delete: true,
+                ..Default::default()
+            },
+            tick_time + 1000,
+        )
+        .unwrap();
+    let evidence = store
+        .lookup_agent_evidence(
+            &persona.id,
+            &EvidenceQuery {
+                query: "海岸电台".into(),
+                source: companion_core::companion::agent::EvidenceSource::Diary,
+                ..Default::default()
+            },
+            true,
+            None,
+            6000,
+        )
+        .unwrap();
+    assert_eq!(evidence["items"], json!([]));
 }

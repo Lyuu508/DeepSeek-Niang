@@ -1,6 +1,12 @@
 use super::AppState;
 use companion_chat::ChatFailure;
-use companion_core::companion::{CompanionPreferences, memory::MemoryEdit};
+use companion_core::companion::{
+    CompanionPreferences,
+    agent::EvidenceQuery,
+    diary::{DiaryChange, DiaryEntry},
+    memory::MemoryEdit,
+    meter::ModelPrice,
+};
 use tauri::State;
 
 fn error(e: companion_core::Error) -> ChatFailure {
@@ -161,5 +167,94 @@ pub async fn claim_share_notification(
         .lock()
         .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
         .claim_share_notification(&persona_id, &id, companion_core::chat::now_ms())
+        .map_err(error)
+}
+
+#[tauri::command]
+pub async fn diary_list(
+    persona_id: String,
+    query: EvidenceQuery,
+    state: State<'_, AppState>,
+) -> Result<Vec<DiaryEntry>, ChatFailure> {
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+        .list_diary(&persona_id, &query)
+        .map_err(error)
+}
+
+#[tauri::command]
+pub async fn diary_change(
+    persona_id: String,
+    id: String,
+    change: DiaryChange,
+    state: State<'_, AppState>,
+) -> Result<(), ChatFailure> {
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+        .change_diary(&persona_id, &id, &change, companion_core::chat::now_ms())
+        .map_err(error)
+}
+
+#[tauri::command]
+pub async fn diary_request(
+    persona_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), ChatFailure> {
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+        .request_diary(&persona_id, companion_core::chat::now_ms())
+        .map_err(error)
+}
+
+#[tauri::command]
+pub async fn diary_export(
+    persona_id: String,
+    query: EvidenceQuery,
+    state: State<'_, AppState>,
+) -> Result<String, ChatFailure> {
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+        .export_diary(&persona_id, &query)
+        .map_err(error)
+}
+
+#[tauri::command]
+pub async fn diary_source(
+    persona_id: String,
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, ChatFailure> {
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+        .diary_provenance(&persona_id, &id)
+        .map_err(error)
+}
+
+#[tauri::command]
+pub async fn save_model_price(
+    price: ModelPrice,
+    state: State<'_, AppState>,
+) -> Result<(), ChatFailure> {
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+        .save_model_price(&price)
         .map_err(error)
 }

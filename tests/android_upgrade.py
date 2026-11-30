@@ -78,11 +78,25 @@ def capture_shared_memories(evidence):
         return False
 
 
+def launch():
+    activity = shell('cmd', 'package', 'resolve-activity', '--brief', APP).splitlines()[-1]
+    assert activity.startswith(APP + '/')
+    assert re.search(r'Status:\s*ok', shell('am', 'start', '-W', '-n', activity, timeout=90))
+
+
+def capture_diary(evidence):
+    if tap('她的日记本'):
+        labels = {node.get(key) for node in app_nodes() for key in ('text', 'content-desc')}
+        return '请她写一篇' in labels and snapshot(evidence, 'ANDROID-DIARY.png')
+    return False
+
+
 def main(original, candidate, evidence):
     details = json.loads((evidence / 'candidate.json').read_text())
     assert details['signature_verified'] and details['upgrade_compatible']
+    original_details = json.loads((evidence / 'original.json').read_text())
     report = {'source_commit': details['source_commit'], 'apk_sha256': details['sha256'],
-              'application_id': APP, 'original_version': '0.0.1',
+              'application_id': APP, 'original_version': original_details['reference_version'],
               'version': details['version'], 'version_code': details['version_code'],
               'signer_certificate_sha256': details['signer_certificate_sha256'],
               'android_sdk': shell('getprop', 'ro.build.version.sdk'),
@@ -91,13 +105,20 @@ def main(original, candidate, evidence):
     try:
         assert 'arm64-v8a' in shell('getprop', 'ro.product.cpu.abilist')
         assert b'Success' in adb('install', str(original), timeout=120)
-        first = install_time(1001, '0.0.1')
+        first = install_time(original_details['version_code'], original_details['reference_version'])
+        launch()
+        for _ in range(8):
+            if chat_visible():
+                break
+            time.sleep(2)
+        else:
+            raise AssertionError('Published predecessor did not show its chat interface')
+        report['original_chat_started'] = True
+        shell('am', 'force-stop', APP)
         assert b'Success' in adb('install', '-r', str(candidate), timeout=120)
         assert install_time(details['version_code'], details['version']) == first
         report['upgrade_installed'] = True
-        activity = shell('cmd', 'package', 'resolve-activity', '--brief', APP).splitlines()[-1]
-        assert activity.startswith(APP + '/')
-        assert re.search(r'Status:\s*ok', shell('am', 'start', '-W', '-n', activity, timeout=90))
+        launch()
         report['launch_status_ok'] = True
         for _ in range(10):
             snapshot(evidence)
@@ -108,6 +129,8 @@ def main(original, candidate, evidence):
         assert report['webview_chat_visible'], 'Installed Android chat was not verified in WebView'
         assert snapshot(evidence), 'Android chat screenshot could not be captured'
         report['shared_memories_view_verified'] = capture_shared_memories(evidence)
+        report['diary_view_verified'] = capture_diary(evidence)
+        assert report['diary_view_verified'], 'Installed Android diary screen was not verified'
     finally:
         (evidence / 'ANDROID-UPGRADE.json').write_text(json.dumps(report, indent=2) + '\n')
         try:

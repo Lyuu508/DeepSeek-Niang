@@ -13,7 +13,7 @@ pub struct ChatExcerpt {
     pub text: String,
     pub recorded_at_ms: Option<i64>,
 }
-fn sensitive(text: &str) -> bool {
+pub(crate) fn sensitive(text: &str) -> bool {
     let normalized = normalized(text);
     [
         "apikey",
@@ -24,12 +24,14 @@ fn sensitive(text: &str) -> bool {
         "银行卡",
         "不要记住",
         "别记住",
+        "请忘掉",
+        "不要再提",
     ]
     .iter()
     .any(|word| normalized.contains(word))
         || text.to_lowercase().contains("sk-")
 }
-fn terms(query: &str) -> Vec<String> {
+pub(crate) fn terms(query: &str) -> Vec<String> {
     let text = normalized(query).chars().take(512).collect::<Vec<_>>();
     let mut result = text
         .windows(3)
@@ -47,6 +49,9 @@ fn terms(query: &str) -> Vec<String> {
                 "的时候",
                 "了什么",
                 "那件事",
+                "我想知",
+                "告诉过",
+                "以前的",
             ]
             .contains(&word.as_str())
         })
@@ -105,16 +110,34 @@ impl Store {
         budget: usize,
         limit: usize,
     ) -> Result<Vec<ChatExcerpt>> {
+        self.search_archive(
+            persona,
+            ArchiveWindow::matching(query),
+            already_present,
+            budget,
+            limit,
+        )
+    }
+
+    pub(crate) fn search_archive(
+        &self,
+        persona: &str,
+        window: ArchiveWindow<'_>,
+        already_present: &[&str],
+        budget: usize,
+        limit: usize,
+    ) -> Result<Vec<ChatExcerpt>> {
         crate::persona::owner_exists(&self.conn, persona, &self.profile_id)?;
         if limit == 0 || budget < 150 {
             return Ok(Vec::new());
         }
-        let terms = terms(query);
-        if terms.is_empty() {
+        let phrase = window.query.trim();
+        let terms = terms(phrase);
+        if terms.is_empty() && window.from.is_none() && window.to.is_none() {
             return Ok(Vec::new());
         }
         let scoped = format!(
-            "c.persona_id IN ({MEMBERS}) AND m.is_deleted=0 AND m.status='complete' AND m.role IN ('user','assistant') AND (m.role='user' OR (m.generation_id IS NULL AND g.id IS NULL) OR (ch.selected_generation_id=g.id AND g.state='complete')) AND NOT EXISTS(SELECT 1 FROM companion_memory_meta d WHERE d.source_message_id=m.id OR d.source_message_id=coalesce(g.user_message_id,m.reply_to_id))"
+            "c.persona_id IN ({MEMBERS}) AND m.is_deleted=0 AND m.status='complete' AND m.role IN ('user','assistant') AND (NOT ?5 OR m.role='user') AND (?3 IS NULL OR m.created_at_ms>=?3) AND (?4 IS NULL OR m.created_at_ms<?4) AND (m.role='user' OR (m.generation_id IS NULL AND g.id IS NULL) OR (ch.selected_generation_id=g.id AND g.state='complete')) AND NOT EXISTS(SELECT 1 FROM companion_memory_meta d WHERE d.source_message_id=m.id OR d.source_message_id=coalesce(g.user_message_id,m.reply_to_id))"
         );
         let fields = "m.id,m.role,m.content,m.created_at_ms";
         let joins = "JOIN conversation_personas c ON c.conversation_id=m.conversation_id LEFT JOIN chat_generations g ON g.id=m.id LEFT JOIN chat_turn_choices ch ON ch.user_message_id=g.user_message_id";
@@ -123,37 +146,50 @@ impl Store {
             .filter(|term| term.chars().count() >= 3)
             .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
             .collect::<Vec<_>>();
-        let mut rows = Vec::new();
-        if !long.is_empty() {
-            let mut statement=self.conn.prepare(&format!("SELECT {fields} FROM chat_recall_fts JOIN messages m ON m.rowid=chat_recall_fts.rowid {joins} WHERE chat_recall_fts MATCH ?2 AND {scoped} ORDER BY bm25(chat_recall_fts),m.created_lamport DESC LIMIT 96"))?;
-            rows = statement
-                .query_map(params![persona, long.join(" OR ")], |row| {
+        let (from, predicate, order, search) = if long.is_empty() {
+            let small = normalized(phrase);
+            if !phrase.is_empty() && small.chars().count() < 2 {
+                return Ok(Vec::new());
+            }
+            (
+                "messages m",
+                "(?2='' OR instr(lower(m.content),?2)>0)",
+                "m.created_lamport DESC",
+                small,
+            )
+        } else {
+            (
+                "chat_recall_fts JOIN messages m ON m.rowid=chat_recall_fts.rowid",
+                "chat_recall_fts MATCH ?2",
+                "bm25(chat_recall_fts),m.created_lamport DESC",
+                long.join(" OR "),
+            )
+        };
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT {fields} FROM {from} {joins} WHERE {predicate} AND {scoped} ORDER BY {order},m.id LIMIT 96"
+        ))?;
+        let mut rows = statement
+            .query_map(
+                params![persona, search, window.from, window.to, window.only_user],
+                |row| {
                     Ok(ChatExcerpt {
                         message_id: row.get(0)?,
                         role: row.get(1)?,
                         text: row.get(2)?,
                         recorded_at_ms: row.get(3)?,
                     })
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-        }
-        // A two-character topic cannot be found by a trigram index. This local
-        // fallback keeps historical recall useful for names such as “黄山”.
-        if rows.is_empty() && query.chars().count() <= 12 {
-            let small = normalized(query);
-            if small.chars().count() >= 2 {
-                let mut statement=self.conn.prepare(&format!("SELECT {fields} FROM messages m {joins} WHERE {scoped} AND instr(lower(m.content),?2)>0 ORDER BY m.created_lamport DESC LIMIT 40"))?;
-                rows = statement
-                    .query_map(params![persona, small], |row| {
-                        Ok(ChatExcerpt {
-                            message_id: row.get(0)?,
-                            role: row.get(1)?,
-                            text: row.get(2)?,
-                            recorded_at_ms: row.get(3)?,
-                        })
-                    })?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-            }
+                },
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if !terms.is_empty() {
+            let exact = normalized(phrase);
+            rows.sort_by_cached_key(|row| {
+                let text = normalized(&row.text);
+                std::cmp::Reverse((
+                    text.contains(&exact),
+                    terms.iter().filter(|term| text.contains(*term)).count(),
+                ))
+            });
         }
         let private: Vec<String> = {
             let mut statement=self.conn.prepare(&format!("SELECT text FROM memories WHERE persona_id IN ({MEMBERS}) AND is_deleted=0 AND sensitivity<>'api_allowed' LIMIT 1000"))?;
@@ -188,10 +224,28 @@ impl Store {
             }
             used += length;
             result.push(row);
-            if result.len() >= limit.min(6) {
+            if result.len() >= limit.min(12) {
                 break;
             }
         }
         Ok(result)
+    }
+}
+
+pub(crate) struct ArchiveWindow<'a> {
+    pub query: &'a str,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub only_user: bool,
+}
+
+impl<'a> ArchiveWindow<'a> {
+    fn matching(query: &'a str) -> Self {
+        Self {
+            query,
+            from: None,
+            to: None,
+            only_user: false,
+        }
     }
 }

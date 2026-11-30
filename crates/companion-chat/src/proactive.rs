@@ -31,7 +31,7 @@ impl ChatService {
         if !authorized_runner {
             return self.life_tick(now, tick, false).await;
         }
-        let (candidate, cancel) = {
+        let reserved = {
             let mut active = self.active.lock().map_err(|_| ChatFailure::new("BUSY"))?;
             let mut store = self
                 .store
@@ -50,12 +50,18 @@ impl ChatService {
             if model_available {
                 store.stage_memory_recollection(now)?;
             }
-            let Some(selection) = store.next_proactive_target(now, model_available)? else {
-                return Ok(0);
-            };
-            let token = CancellationToken::new();
-            active.pending_share = Some(token.clone());
-            (selection, token)
+            store.reflect_on_archive(now)?;
+            store
+                .next_proactive_target(now, model_available)?
+                .map(|selection| {
+                    let token = CancellationToken::new();
+                    active.pending_share = Some(token.clone());
+                    (selection, token)
+                })
+        };
+        let Some((candidate, cancel)) = reserved else {
+            self.generate_diary(now).await?;
+            return Ok(0);
         };
         let delay = 5000 + (uuid::Uuid::new_v4().as_u128() % 15001) as u64;
         let started = std::time::Instant::now();
@@ -83,6 +89,75 @@ impl ChatService {
             }
         }
         self.deliver_model_share(now, tick, Some(&id)).await
+    }
+
+    pub async fn diary_tick_if_focused(self: &Arc<Self>, now: i64) -> Result<(), ChatFailure> {
+        let focused = self
+            .store
+            .lock()
+            .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+            .recent_life_presence(now)?;
+        if focused {
+            self.generate_diary(now).await?;
+        }
+        Ok(())
+    }
+
+    async fn generate_diary(self: &Arc<Self>, now: i64) -> Result<(), ChatFailure> {
+        let (job, key, cancel, done_tx) = {
+            let mut active = self.active.lock().map_err(|_| ChatFailure::new("BUSY"))?;
+            if active.changing_key
+                || !active.runs.is_empty()
+                || active.background.is_some()
+                || active.pending_share.is_some()
+            {
+                return Ok(());
+            }
+            let Ok(key) = self.vault.get() else {
+                return Ok(());
+            };
+            let job = self
+                .store
+                .lock()
+                .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+                .prepare_diary(now)?;
+            let Some(job) = job else {
+                return Ok(());
+            };
+            let cancel = CancellationToken::new();
+            let (done_tx, done) = watch::channel(false);
+            active.background = Some(Run {
+                conversation: job.persona_id.clone(),
+                cancel: cancel.clone(),
+                done,
+            });
+            (job, key, cancel, done_tx)
+        };
+        let started = std::time::Instant::now();
+        let result = self
+            .provider
+            .stream_json(&key, &job.settings, &job.prompt, &cancel, |_| true)
+            .await;
+        let now = now.saturating_add(started.elapsed().as_millis() as i64);
+        let outcome = self
+            .store
+            .lock()
+            .map_err(|_| ChatFailure::new("STORAGE_ERROR"))
+            .and_then(|mut store| {
+                store.finish_diary(
+                    &job,
+                    now,
+                    &result.content,
+                    &result.meter,
+                    result.error.is_some() || cancel.is_cancelled(),
+                )?;
+                Ok(())
+            });
+        if let Ok(mut active) = self.active.lock() {
+            active.background = None;
+        }
+        let _ = done_tx.send(true);
+        outcome
     }
 
     async fn deliver_model_share(
@@ -135,12 +210,12 @@ impl ChatService {
             .lock()
             .map_err(|_| ChatFailure::new("STORAGE_ERROR"))
             .and_then(|mut s| {
-                s.finish_proactive_share(
+                s.finish_proactive_metered(
                     &job,
                     now + elapsed,
                     tick + elapsed,
                     &result.content,
-                    result.usage.as_ref(),
+                    &result.meter,
                     result.error.as_ref().map(|e| e.code.as_str()),
                 )
                 .map_err(Into::into)

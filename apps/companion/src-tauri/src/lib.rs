@@ -445,27 +445,61 @@ async fn stop_generation(
     state.0.stop_and_wait(&request_id).await
 }
 #[tauri::command]
-fn remember_device_clock(offset_minutes: i64, zone_name: String, state: State<'_, AppState>) -> Result<(), ChatFailure> {
-    state.0.store.lock().map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+fn remember_device_clock(
+    offset_minutes: i64,
+    zone_name: String,
+    state: State<'_, AppState>,
+) -> Result<(), ChatFailure> {
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
         .remember_device_clock(offset_minutes, &zone_name)?;
     Ok(())
 }
 
 #[tauri::command]
-fn search_managed_memories(persona_id: String, search: String, state: State<'_, AppState>) -> Result<Vec<companion_core::companion::memory::ManagedMemory>, ChatFailure> {
-    Ok(state.0.store.lock().map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+fn search_managed_memories(
+    persona_id: String,
+    search: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<companion_core::companion::memory::ManagedMemory>, ChatFailure> {
+    Ok(state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
         .search_managed_memories(&persona_id, &search)?)
 }
 
 #[tauri::command]
-fn collect_shared_memory(persona_id: String, message_id: String, state: State<'_, AppState>) -> Result<String, ChatFailure> {
-    Ok(state.0.store.lock().map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+fn collect_shared_memory(
+    persona_id: String,
+    message_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, ChatFailure> {
+    Ok(state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
         .collect_shared_memory(&persona_id, &message_id)?)
 }
 
 #[tauri::command]
-fn set_persona_interest(persona_id: String, interest_id: String, weight: Option<i64>, state: State<'_, AppState>) -> Result<(), ChatFailure> {
-    state.0.store.lock().map_err(|_| ChatFailure::new("STORAGE_ERROR"))?.set_persona_interest(&persona_id, &interest_id, weight)?;
+fn set_persona_interest(
+    persona_id: String,
+    interest_id: String,
+    weight: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<(), ChatFailure> {
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+        .set_persona_interest(&persona_id, &interest_id, weight)?;
     Ok(())
 }
 
@@ -569,6 +603,10 @@ pub fn run() {
                         boot.elapsed().as_millis().min(i64::MAX as u128) as i64,
                         cfg!(target_os = "windows"),
                     ));
+                    #[cfg(target_os = "android")]
+                    let _ = tauri::async_runtime::block_on(
+                        service.diary_tick_if_focused(companion_core::chat::now_ms()),
+                    );
                     drop(service);
                     std::thread::sleep(
                         std::time::Duration::from_secs(30).saturating_sub(cycle.elapsed()),
@@ -660,6 +698,12 @@ pub fn run() {
             companion::companion_snapshot,
             companion::save_companion_preferences,
             companion::edit_companion_memory,
+            companion::diary_list,
+            companion::diary_change,
+            companion::diary_request,
+            companion::diary_export,
+            companion::diary_source,
+            companion::save_model_price,
             companion::resolve_memory_candidate,
             companion::life_plan_create,
             companion::life_task_control,

@@ -76,8 +76,10 @@ jobs:
           mapfile -t apks < <(find "$RUNNER_TEMP/signed-package" -name '*.apk' | sort)
           test "${#apks[@]}" -eq 1
           cp "${apks[0]}" "$RUNNER_TEMP/candidate.apk"
-          curl --fail --silent --show-error --location --retry 3 'https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.0.1/DeepSeek-Niang_0.0.1_android-arm64.apk' --output "$RUNNER_TEMP/original.apk"
-          python3 scripts/verify_android.py --reference-apk "$RUNNER_TEMP/original.apk" --output "$EVIDENCE/original.json"
+          prior=$(python3 -c 'import json; v=json.load(open("VERSION.json")); h=json.load(open("VERSION_HISTORY.json"))["releases"]; print(next(r["version"] for r in reversed(h) if r.get("distribution")=="upgrade" and r["androidVersionCode"]<v["androidVersionCode"]))')
+          [[ "$prior" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          curl --fail --silent --show-error --location --retry 3 "https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v$prior/DeepSeek-Niang_${prior}_android-arm64.apk" --output "$RUNNER_TEMP/original.apk"
+          python3 scripts/verify_android.py --reference-apk "$RUNNER_TEMP/original.apk" --reference-version "$prior" --output "$EVIDENCE/original.json"
           python3 scripts/verify_android.py --apk "$RUNNER_TEMP/candidate.apk" --output "$EVIDENCE/candidate.json"
       - name: Boot the official Android emulator and verify the app in the same step
         env:

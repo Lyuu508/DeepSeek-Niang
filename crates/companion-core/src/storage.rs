@@ -28,7 +28,7 @@ pub struct Store {
     pub(crate) authority_epoch: i64,
     _file_lock: Option<std::fs::File>,
 }
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 #[derive(Debug, Serialize)]
 pub struct MemoryRecord {
     pub id: String,
@@ -154,6 +154,10 @@ impl Store {
                 11,
                 include_str!("../../../db/migrations/0011_conversation_memory.sql"),
             ),
+            (
+                12,
+                include_str!("../../../db/migrations/0012_companion_agent.sql"),
+            ),
         ];
         for (number, sql) in migrations {
             let digest = sha256_hex(sql.as_bytes());
@@ -192,6 +196,7 @@ impl Store {
                     "companion_bond_events",
                     "companion_mood_events",
                     "companion_proactive",
+                    "companion_receipts",
                     "video_sources",
                     "video_tasks",
                     "video_segments",

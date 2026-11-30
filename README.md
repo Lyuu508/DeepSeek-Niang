@@ -27,6 +27,8 @@ v0.0.6 的桌宠已整合到 Windows 主客户端。透明角色能在桌面上�
 
 聊天使用你自己的 DeepSeek API Key，需要联网并承担相应 API 费用。本地优先不代表离线模型；聊天及允许引用的相关资料会发送至 DeepSeek。
 
+进入「本地数据 → 她的日记本」可查看人格的独立日记，核对原始聊天、工具活动或虚拟生活来源。自动写日记、主动引用和配对同步可按需开启。[自主回忆与日记本说明](docs/V013_AGENT_DIARY.md)
+
 ## 界面预览
 
 v0.1.2 的安装后截图和共同回忆交互截图见本次报告。截图资料标注了 Windows 托管运行器、Android 模拟器或浏览器夹具来源。[界面截图 ZIP](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.2/UI-EVIDENCE.zip)

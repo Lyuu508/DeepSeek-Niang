@@ -1,9 +1,12 @@
 //! Persistent companion foundation. Rules use actual local evidence, never model-written scores.
+pub mod agent;
 pub mod bond;
+pub mod diary;
 pub mod intelligence;
 pub mod life;
 pub mod living;
 pub mod memory;
+pub mod meter;
 pub mod pet;
 pub mod recall;
 mod recollection;
@@ -43,6 +46,10 @@ pub struct CompanionPreferences {
     pub relationship_enabled: bool,
     pub automatic_memory: bool,
     pub memory_context: bool,
+    pub memory_tools: bool,
+    pub archive_recollection: bool,
+    pub diary_enabled: bool,
+    pub diary_sync: bool,
     pub memory_limit: usize,
     pub memory_budget_bytes: usize,
     pub context_budget_bytes: usize,
@@ -65,6 +72,10 @@ impl Default for CompanionPreferences {
             relationship_enabled: true,
             automatic_memory: true,
             memory_context: true,
+            memory_tools: true,
+            archive_recollection: false,
+            diary_enabled: false,
+            diary_sync: false,
             memory_limit: 6,
             memory_budget_bytes: 2000,
             context_budget_bytes: 48000,
@@ -380,7 +391,7 @@ impl Store {
         let preferences = self.companion_preferences(persona)?;
         let worker=self.conn.query_row("SELECT error_code,failures FROM companion_worker_status WHERE id=1",[],|r|Ok(json!({"error_code":r.get::<_,Option<String>>(0)?,"failures":r.get::<_,i64>(1)?})))?;
         Ok(
-            json!({"worker":worker,"recall":self.chat_recall_stats(persona)?,"persona_id":persona,"relationship":self.bond_snapshot(persona)?,"mood":self.current_mood(persona,now)?,"memories":self.managed_memories(persona)?,"memory_candidates":self.memory_candidates(persona)?,"preferences":preferences,"life":self.life_snapshot(persona,now)?,"daily_usage":self.companion_daily_usage(persona,now,preferences.timezone_offset_minutes)?}),
+            json!({"worker":worker,"recall":self.chat_recall_stats(persona)?,"agent":self.agent_activity(persona)?,"meter":self.model_meter_summary(persona,now)?,"persona_id":persona,"relationship":self.bond_snapshot(persona)?,"mood":self.current_mood(persona,now)?,"memories":self.managed_memories(persona)?,"memory_candidates":self.memory_candidates(persona)?,"preferences":preferences,"life":self.life_snapshot(persona,now)?,"daily_usage":self.companion_daily_usage(persona,now,preferences.timezone_offset_minutes)?}),
         )
     }
     pub fn companion_daily_usage(&self, persona: &str, now: i64, offset: i64) -> Result<Value> {

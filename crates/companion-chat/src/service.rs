@@ -240,10 +240,62 @@ impl ChatService {
     ) {
         let mut revision = 0;
         let mut storage_failed = false;
+        let memory_persona = self.store.lock().ok().and_then(|store| {
+            let persona = store.permanent_persona(&task.conversation_id).ok()?;
+            let prefs = store.companion_preferences(&persona.id).ok()?;
+            let question = prompt.messages.last()?.content.as_str();
+            let wants_evidence = [
+                "记得",
+                "日记",
+                "上次",
+                "前几天",
+                "以前",
+                "之前",
+                "那天",
+                "认识",
+                "昨晚",
+                "上周",
+                "去年",
+                "看了什么",
+                "在干什么",
+                "一起",
+                "后来",
+                "分享",
+                "讲过",
+                "remember",
+                "diary",
+                "last week",
+                "earlier",
+            ]
+            .iter()
+            .any(|word| question.contains(word));
+            (wants_evidence
+                && prefs.memory_tools
+                && prefs.memory_context
+                && settings.include_history)
+                .then_some(persona.id)
+        });
+        let lookup = memory_persona.as_ref().map(|persona| {
+            move |query: &companion_core::companion::agent::EvidenceQuery| {
+                let data = self.store.lock().ok().and_then(|store| {
+                    let include_history = store.persona_settings(persona).ok()?.include_history;
+                    store
+                        .lookup_agent_evidence(
+                            persona,
+                            query,
+                            include_history,
+                            Some(&task.user_message_id),
+                            4000,
+                        )
+                        .ok()
+                });
+                data.unwrap_or_else(|| serde_json::json!({"state":"unavailable"}))
+            }
+        });
         let result = match self.vault.get() {
             Ok(key) => {
                 self.provider
-                    .stream_conversation(&key, &settings, &prompt, &cancel, |content| {
+                    .stream_conversation(&key, &settings, &prompt, &cancel, lookup, |content| {
                         let saved = self
                             .store
                             .lock()
@@ -265,12 +317,11 @@ impl ChatService {
                     })
                     .await
             }
-            Err(error) => crate::deepseek::StreamResult {
-                content: String::new(),
-                usage: None,
-                finish_reason: None,
-                error: Some(error.into()),
-            },
+            Err(error) => {
+                let mut failure = crate::deepseek::StreamResult::empty();
+                failure.error = Some(error.into());
+                failure
+            }
         };
         let mut error = result.error;
         if storage_failed {
@@ -289,13 +340,13 @@ impl ChatService {
                 .store
                 .lock()
                 .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?;
-            store.finish_chat(
+            store.finish_chat_metered(
                 &task.request_id,
                 &result.content,
                 state,
                 error.as_ref().map(|e| e.code.as_str()),
                 result.finish_reason.as_deref(),
-                result.usage.as_ref(),
+                &result.meter,
             )?;
             if state == "complete" {
                 let _ = store.maybe_attach_sticker(&task.conversation_id, &task.assistant_id);

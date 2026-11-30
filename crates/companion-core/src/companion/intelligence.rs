@@ -414,7 +414,7 @@ impl Store {
 
     pub(crate) fn persona_interest_evidence(&self, persona: &str) -> Result<Vec<Value>> {
         let mut rows = self.conn.prepare(&format!("SELECT i.topic,coalesce(o.weight_milli,i.weight_milli) AS weight FROM character_interests i LEFT JOIN companion_interest_overrides o ON o.interest_id=i.id WHERE i.persona_id IN ({MEMBERS}) AND weight>0 ORDER BY weight DESC,i.topic LIMIT 4"))?;
-        Ok(rows
+        let mut evidence = rows
             .query_map([persona], |r| {
                 let topic: String = r.get(0)?;
                 let label = topic
@@ -422,6 +422,18 @@ impl Store {
                     .map_or(topic.as_str(), |(label, _)| label);
                 Ok(json!({"topic":excerpt(label,30),"weight_milli":r.get::<_,i64>(1)?}))
             })?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if self.companion_preferences(persona)?.memory_context {
+            let mut reflections = self.conn.prepare(&format!(
+                "SELECT trim(d.virtual_interest),count(*) FROM companion_diary d
+                 WHERE d.persona_id IN ({MEMBERS}) AND d.deleted=0 AND d.allow_chat=1 AND trim(d.virtual_interest)<>'' AND d.source_kind IN ('tool','virtual')
+                 GROUP BY lower(trim(d.virtual_interest)) HAVING count(*)>=2 ORDER BY count(*) DESC, max(d.created_at_ms) DESC LIMIT 2"))?;
+            for item in reflections.query_map([persona],|r|Ok(json!({
+                "topic":r.get::<_,String>(0)?,"observations":r.get::<_,i64>(1)?,"source":"persona_diary_virtual_interest"
+            })))? {
+                evidence.push(item?);
+            }
+        }
+        Ok(evidence)
     }
 }

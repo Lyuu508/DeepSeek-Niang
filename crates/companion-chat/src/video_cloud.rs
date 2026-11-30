@@ -140,6 +140,8 @@ pub struct VideoRecord {
     pub duration_ms: u32,
     pub plan: VideoPlan,
     pub evidence: Option<VideoEvidence>,
+    #[serde(default)]
+    pub evidence_at_ms: Option<i64>,
     pub answer: Option<String>,
 }
 

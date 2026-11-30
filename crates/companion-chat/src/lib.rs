@@ -78,6 +78,12 @@ impl ChatFailure {
                 "这条数据已更新。请刷新后核对；当前内容和待确认修订均已保留。",
                 false,
             ),
+            "DIARY_HOST_REQUIRED" => (
+                "请在电脑客户端请求写日记，或先与在线电脑配对并启用日记同步。",
+                false,
+            ),
+            "DIARY_SYNC_DISABLED" => ("请在日记本中开启配对同步。", false),
+            "DIARY_EXPORT_DATE_RANGE" => ("日记过多，请选择日期后分批导出。", false),
             "APP_RESTARTED" => ("上次生成因应用退出而中断。", true),
             "STORAGE_ERROR" => ("本地数据库写入失败，请检查存储空间。", false),
             "DATABASE_IN_USE" => ("本地档案已由另一个应用实例打开，请先关闭该实例。", false),
@@ -109,7 +115,10 @@ impl From<companion_core::Error> for ChatFailure {
                 code @ ("PERSONA_PROTECTED"
                 | "PERSONA_RECYCLE_CHANGED"
                 | "CHAT_IMAGE_INVALID"
-                | "CHAT_IMAGE_LIMIT"),
+                | "CHAT_IMAGE_LIMIT"
+                | "DIARY_HOST_REQUIRED"
+                | "DIARY_SYNC_DISABLED"
+                | "DIARY_EXPORT_DATE_RANGE"),
             ) => Self::new(code),
             companion_core::Error::Invalid(
                 code @ ("PLUGIN_INVALID"

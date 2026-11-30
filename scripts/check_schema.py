@@ -24,7 +24,8 @@ assert persona_tables <= tables
 companion_tables=set('persona_links lan_host_binding companion_preferences companion_bond_events companion_mood_events companion_memory_meta companion_memory_candidates companion_hosts companion_activities companion_life_events companion_proactive companion_processed_sources companion_worker_status'.split())
 assert companion_tables <= tables
 assert {'companion_memory_context', 'companion_memory_usage', 'companion_device_clock',
-        'companion_interest_overrides'} <= tables
+         'companion_interest_overrides', 'companion_diary', 'companion_diary_fts',
+        'companion_diary_attempts', 'companion_diary_requests', 'companion_reflections'} <= tables
 assert {"persona_lifecycle", "persona_erased_keys", "lan_erasure_queue",
         "app_plugins", "app_plugin_personas", "app_plugin_reminders", "app_plugin_audit"} <= tables
 
@@ -81,6 +82,12 @@ assert db.execute("SELECT count(*) FROM chat_recall_fts WHERE chat_recall_fts MA
 assert db.execute("SELECT count(*) FROM chat_recall_fts WHERE chat_recall_fts MATCH ?", ('"青岛旅行"',)).fetchone()[0] == 1
 db.execute("UPDATE messages SET is_deleted=1 WHERE id='recall-fixture'")
 assert db.execute("SELECT count(*) FROM chat_recall_fts WHERE chat_recall_fts MATCH ?", ('"青岛旅行"',)).fetchone()[0] == 0
+# A tombstone removes text from the active table and the FTS index.
+db.execute("INSERT INTO companion_diary(id,persona_id,author_device_id,source_kind,source_id,source_label,created_at_ms,updated_at_ms,mood,title,body) VALUES('d','a','device','chat','recall-fixture','实际聊天',1,1,'好奇','青岛旅行','我记下了聊天里提到的青岛旅行。')")
+assert db.execute("SELECT count(*) FROM companion_diary_fts WHERE companion_diary_fts MATCH ?", ('"青岛旅行"',)).fetchone()[0] == 1
+rejects("UPDATE companion_diary SET deleted=1 WHERE id='d'")
+db.execute("UPDATE companion_diary SET title='',body='',source_label='',deleted=1 WHERE id='d'")
+assert db.execute("SELECT count(*) FROM companion_diary_fts WHERE companion_diary_fts MATCH ?", ('"青岛旅行"',)).fetchone()[0] == 0
 assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 assert list(db.execute("PRAGMA foreign_key_check")) == []
 print(json.dumps({"sqlite_version": sqlite3.sqlite_version, "required_tables": len(required),

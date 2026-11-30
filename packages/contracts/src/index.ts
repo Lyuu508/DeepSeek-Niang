@@ -48,6 +48,7 @@ export type ChatEvent =
 
 export interface CompanionPreferences {
  relationship_enabled:boolean;automatic_memory:boolean;memory_context:boolean;memory_limit:number;
+ memory_tools?:boolean;archive_recollection?:boolean;diary_enabled?:boolean;diary_sync?:boolean;
  memory_budget_bytes:number;context_budget_bytes:number;life_enabled:boolean;preferred_activity:string;
  proactive_enabled:boolean;proactive_mode:"off"|"quiet"|"natural"|"active"|"custom";proactive_model_enabled:boolean;proactive_token_budget:number;notifications_enabled:boolean;proactive_interval_minutes:number;proactive_daily_limit:number;
  quiet_start_minute:number;quiet_end_minute:number;timezone_offset_minutes:number;
@@ -67,7 +68,7 @@ export interface LifeSnapshot {
  host_device_id:string|null;heartbeat_at_ms:number|null;host_online:boolean;
  current:null|{id:string;kind:string;label:string;state:string;started_at_ms:number;scheduled_end_at_ms:number;updated_at_ms:number;execution_kind:'virtual';elapsed_ms?:number;progress_milli?:number;task_id?:string|null;plan_id?:string|null;error_code?:string|null};
  next_activity:string|null;today_events:{id:string;description:string;occurred_at_ms:number;kind:string}[];
- proactive_messages:{id:string;content:string;state:string;created_at_ms:number;delivered_at_ms:number|null;message_id:string|null;read_at_ms?:number|null;notification_state?:string|null;source_life_event_id?:string|null;source_memory_id?:string|null;intent?:string|null}[];
+ proactive_messages:{id:string;content:string;state:string;created_at_ms:number;delivered_at_ms:number|null;message_id:string|null;read_at_ms?:number|null;notification_state?:string|null;source_life_event_id?:string|null;source_memory_id?:string|null;source_diary_id?:string|null;intent?:string|null}[];
  can_control?:boolean;completed_today?:number;offline_notice?:string;plans?:LifePlan[];interests?:LifeInterest[];diary?:LifeDiary;daily_cost?:LifeCost;
  day_start_ms:number;execution_kind:'virtual';external_media_executed:false;
 }
@@ -77,4 +78,25 @@ export interface LifeInterest {id:string;name:string;strength:number;customized?
 export interface LifeDiary {day:number;timezone_offset_minutes:number;events:{id:string;text:string;at_ms:number;source_id:string;source_kind:string;kind:string}[];chats:{source_id:string;text:string;at_ms:number;source_kind:string}[];moods:{source_id:string;mood:string;at_ms:number;source_kind:string}[];generator:string;api_requests:number}
 export interface LifeCost {by_activity:{activity:string;requests:number;measured_requests:number;prompt_tokens:number;completion_tokens:number;cost_micros:number|null;priced_requests:number}[];local_rule_tokens:number}
 export interface DailyUsage {weekly?:LifeCost;day_start_ms:number;timezone_offset_minutes:number;by_purpose:Record<'chat'|'memory'|'life',{requests:number;measured_requests:number;unknown_requests:number;prompt_tokens:number;completion_tokens:number}>;memory_and_life_provider:string}
-export interface CompanionSnapshot {recall?:{stored_messages:number;strategy:string;additional_model_requests:number};worker?:{error_code:string|null;failures:number};persona_id:string;relationship:BondSnapshot;mood:MoodSnapshot;memories:ManagedMemory[];memory_candidates:MemoryCandidate[];preferences:CompanionPreferences;life:LifeSnapshot;daily_usage:DailyUsage}
+export interface CompanionSnapshot {agent?:AgentActivity|null;meter?:ModelUsage;recall?:{stored_messages:number;strategy:string;additional_model_requests:number};worker?:{error_code:string|null;failures:number};persona_id:string;relationship:BondSnapshot;mood:MoodSnapshot;memories:ManagedMemory[];memory_candidates:MemoryCandidate[];preferences:CompanionPreferences;life:LifeSnapshot;daily_usage:DailyUsage}
+
+
+export type DiaryKind = 'chat' | 'tool' | 'virtual';
+export interface DiaryEntry {
+ id:string;source_kind:DiaryKind;source_id:string;source_label:string;created_at_ms:number;updated_at_ms:number;
+ mood:string;title:string;body:string;virtual_interest:string;favorite:boolean;allow_chat:boolean;
+ allow_proactive:boolean;sync_allowed:boolean;shared_at_ms:number|null;related_memory_ids:string[];
+}
+export interface DiarySource {source_kind:DiaryKind;excerpt:string|null;video_url:string|null;chat_id:string|null;related:{id:string;text:string;chat_id:string|null;shared:boolean}[]}
+export interface DiaryChange {favorite?:boolean;allow_chat?:boolean;allow_proactive?:boolean;sync_allowed?:boolean;delete?:boolean}
+export interface DiaryQuery {query:string;from_ms:number|null;until_ms:number|null}
+export interface AgentActivity {last_checked_ms:number;source_message_id:string|null;linked_count:number}
+export interface ModelPrice {
+ model_id:string;currency:'CNY'|'USD';hit_micros_per_million:number;miss_micros_per_million:number;output_micros_per_million:number;
+}
+export interface ModelUsageRow {
+ purpose:string;provider:string;currency:string;requests:number;measured_turns:number;
+ input:number|null;output:number|null;cache_hit:number|null;cache_miss:number|null;reasoning:number|null;
+ estimated_micros:number|null;unknown_cost_turns:number;high_estimate_turns:number;
+}
+export interface ModelUsage {rows:ModelUsageRow[];prices:(ModelPrice|null)[]}

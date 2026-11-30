@@ -727,3 +727,91 @@ fn active_foreground_chat_blocks_share_even_after_recent_interaction_window() {
     let now = crate::chat::now_ms() + 180000;
     assert!(s.prepare_proactive_share(now, 1090000).unwrap().is_none());
 }
+
+#[test]
+fn schema11_journal_upgrade_preserves_outstanding_share_receipts_and_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("previous.sqlite");
+    let (persona, activity) = v7_fixture(&path);
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.pragma_update(None, "foreign_keys", "OFF").unwrap();
+    for (version, sql) in [
+        (
+            8,
+            include_str!("../../../../../db/migrations/0008_life_tasks.sql"),
+        ),
+        (
+            9,
+            include_str!("../../../../../db/migrations/0009_local_video.sql"),
+        ),
+        (
+            10,
+            include_str!("../../../../../db/migrations/0010_persona_lifecycle.sql"),
+        ),
+        (
+            11,
+            include_str!("../../../../../db/migrations/0011_conversation_memory.sql"),
+        ),
+    ] {
+        old.execute_batch(sql).unwrap();
+        old.execute(
+            "INSERT INTO schema_migrations(version,checksum) VALUES(?1,?2)",
+            params![version, crate::event::sha256_hex(sql.as_bytes())],
+        )
+        .unwrap();
+    }
+    old.pragma_update(None, "user_version", 11).unwrap();
+    old.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let device: String = old
+        .query_row(
+            "SELECT device_id FROM companion_hosts WHERE persona_id=?1",
+            [&persona],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let source = Uuid::new_v4().to_string();
+    let share = Uuid::new_v4().to_string();
+    old.execute("INSERT INTO companion_life_events(id,persona_id,activity_id,host_device_id,kind,description,occurred_at_ms)
+        VALUES(?1,?2,?3,?4,'completed','真实旧版记录',1000000)",params![source,persona,activity,device]).unwrap();
+    old.execute("INSERT INTO companion_proactive(id,persona_id,source_life_event_id,host_device_id,content,created_at_ms,state)
+        VALUES(?1,?2,?3,?4,'之前的分享',1000001,'candidate')",params![share,persona,source,device]).unwrap();
+    old.execute(
+        "INSERT INTO companion_receipts(proactive_id,device_id,notification_state,updated_at_ms)
+        VALUES(?1,?2,'disabled',1000002)",
+        params![share, device],
+    )
+    .unwrap();
+    drop(old);
+    let migrated = Store::open(&path).unwrap();
+    assert_eq!(migrated.diagnostics().unwrap().integrity, "ok");
+    let snapshot = migrated.life_snapshot(&persona, 1000003).unwrap();
+    assert_eq!(snapshot["proactive_messages"][0]["id"], share);
+    assert_eq!(
+        snapshot["proactive_messages"][0]["notification_state"],
+        "disabled"
+    );
+    assert!(snapshot["proactive_messages"][0]["source_diary_id"].is_null());
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .find(|entry| entry.file_name().to_string_lossy().contains("pre-v12-"))
+        .unwrap()
+        .path();
+    let backup = rusqlite::Connection::open(backup).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        11
+    );
+    assert_eq!(
+        backup
+            .query_row(
+                "SELECT notification_state FROM companion_receipts WHERE proactive_id=?1",
+                [&share],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        "disabled"
+    );
+}

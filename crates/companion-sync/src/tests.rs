@@ -1903,3 +1903,172 @@ fn paired_provider_configs_pass_only_inside_mutual_tls() {
     pc.stop();
     phone.stop();
 }
+
+#[test]
+fn diary_opt_in_mobile_request_and_terminal_deletion_use_authenticated_sync() {
+    use companion_core::companion::{agent::EvidenceQuery, diary::DiaryChange, meter::ModelMeter};
+    let pc = service_named("Windows 日记测试");
+    let phone = service_named("Android 日记测试");
+    trust(&pc, &phone);
+    trust(&phone, &pc);
+    let host = {
+        let mut s = pc.store.lock().unwrap();
+        s.set_device_platform("windows").unwrap();
+        let host = s.profile_id.clone();
+        let mut preferences = s.companion_preferences(&host).unwrap();
+        preferences.life_enabled = false;
+        preferences.diary_enabled = true;
+        preferences.proactive_token_budget = 16000;
+        s.save_companion_preferences(&host, &preferences).unwrap();
+        host
+    };
+    phone
+        .store
+        .lock()
+        .unwrap()
+        .set_device_platform("android")
+        .unwrap();
+    let now = companion_core::chat::now_ms() + 500;
+    synthetic_chat(&pc, &host, "我们今天聊到了玻璃窗外那艘蓝色帆船。");
+    let private = {
+        let mut s = pc.store.lock().unwrap();
+        s.advance_life_deferred(now, 500).unwrap();
+        let job = s.prepare_diary(now).unwrap().unwrap();
+        assert!(
+            s.finish_diary(
+                &job,
+                now,
+                r#"{"write":true,"title":"玻璃窗","body":"我记下我们聊起的蓝色帆船。"}"#,
+                &ModelMeter::default(),
+                false
+            )
+            .unwrap()
+        );
+        let entry = s
+            .list_diary(&host, &EvidenceQuery::default())
+            .unwrap()
+            .remove(0);
+        assert!(!entry.sync_allowed);
+        entry
+    };
+    transfer(&pc, &phone).unwrap();
+    transfer(&phone, &pc).unwrap();
+    assert!(
+        phone
+            .store
+            .lock()
+            .unwrap()
+            .list_diary(&host, &EvidenceQuery::default())
+            .unwrap()
+            .is_empty()
+    );
+    {
+        let mut s = pc.store.lock().unwrap();
+        let mut prefs = s.companion_preferences(&host).unwrap();
+        prefs.diary_sync = true;
+        prefs.diary_enabled = false;
+        s.save_companion_preferences(&host, &prefs).unwrap();
+        s.change_diary(
+            &host,
+            &private.id,
+            &DiaryChange {
+                sync_allowed: Some(true),
+                ..Default::default()
+            },
+            now + 1000,
+        )
+        .unwrap();
+    }
+    let offer = pc
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .unwrap();
+    phone.pair_scanned(&offer.text).unwrap();
+    phone.tick().unwrap();
+    synthetic_chat(&phone, &host, "今天又聊到了金丝雨燕栖息的屋檐。");
+    {
+        let mut s = phone.store.lock().unwrap();
+        let entry = s
+            .list_diary(&host, &EvidenceQuery::default())
+            .unwrap()
+            .remove(0);
+        assert_eq!(entry.id, private.id);
+        s.request_diary(&host, now + 3_600_000).unwrap();
+        assert!(s.prepare_diary(now + 3_600_000).unwrap().is_none());
+        s.change_diary(
+            &host,
+            &private.id,
+            &DiaryChange {
+                favorite: Some(true),
+                ..Default::default()
+            },
+            now + 3_600_001,
+        )
+        .unwrap();
+    }
+    // An offline favorite edit conflicts with deletion. The tombstone wins and the old
+    // signed payload is replaced with a digest-only envelope.
+    pc.store
+        .lock()
+        .unwrap()
+        .change_diary(
+            &host,
+            &private.id,
+            &DiaryChange {
+                delete: true,
+                ..Default::default()
+            },
+            now + 3_600_000,
+        )
+        .unwrap();
+    phone.tick().unwrap();
+    phone.tick().unwrap();
+    for device in [&pc, &phone] {
+        let s = device.store.lock().unwrap();
+        assert!(
+            s.list_diary(&host, &EvidenceQuery::default())
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let s = pc.store.lock().unwrap();
+    let mut cursor = 0;
+    loop {
+        let events = s.lan_export(cursor).unwrap();
+        if events.is_empty() {
+            break;
+        }
+        for event in events {
+            if event.table == "companion_diary" && event.row["id"] == private.id {
+                assert_eq!(event.row["deleted"], 1);
+                assert_eq!(event.row["body"], "");
+            }
+            cursor = event.seq;
+        }
+    }
+    drop(s);
+    let mut s = pc.store.lock().unwrap();
+    let job = s.prepare_diary(now + 3_600_002).unwrap().unwrap();
+    assert!(job.prompt[1].content.contains("金丝雨燕"));
+    assert!(
+        s.finish_diary(
+            &job,
+            now + 3_600_003,
+            r#"{"write":true,"title":"雨燕","body":"我想起我们聊到过屋檐下的金丝雨燕。"}"#,
+            &ModelMeter::default(),
+            false
+        )
+        .unwrap()
+    );
+    drop(s);
+    phone.tick().unwrap();
+    assert_eq!(
+        phone
+            .store
+            .lock()
+            .unwrap()
+            .list_diary(&host, &EvidenceQuery::default())
+            .unwrap()[0]
+            .title,
+        "雨燕"
+    );
+}

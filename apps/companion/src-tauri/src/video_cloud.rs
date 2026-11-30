@@ -258,6 +258,7 @@ pub async fn cloud_video_plan(
         duration_ms,
         plan,
         evidence: None,
+        evidence_at_ms: None,
         answer: None,
     };
     write_record(&state, &persona, &value)?;
@@ -286,6 +287,7 @@ pub async fn cloud_video_recognize(
     let key = host.credentials.get().map_err(key_error)?;
     let client = QwenClient::new(read_settings(&state)?)?;
     saved.evidence = Some(client.recognize(&key, &saved, input).await?);
+    saved.evidence_at_ms = Some(companion_core::chat::now_ms());
     write_record(&state, &persona, &saved)?;
     Ok(saved)
 }

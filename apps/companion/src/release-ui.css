@@ -350,3 +350,46 @@
 .memory-panel .memory details { min-width: 0; }
 .memory-panel .memory .button-row { justify-content: flex-start; flex-wrap: wrap; }
 .message[data-source-highlight='true'] .bubble { outline: 2px solid var(--focus); outline-offset: .15rem; }
+
+.diary-notebook {
+  display: grid;
+  gap: .9rem;
+  min-width: 0;
+  color: var(--text);
+}
+.diary-header {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(3.8rem, 14vw, 7.2rem);
+  align-items: center;
+  min-height: 5.2rem;
+  padding: .8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: linear-gradient(125deg, var(--surface), color-mix(in srgb, var(--theme-lavender) 21%, var(--surface)));
+}
+.diary-header h3, .diary-entry-heading h5 { margin: 0; }
+.diary-header h3 { display: flex; align-items: center; gap: .45rem; color: var(--blue); }
+.diary-header p, .diary-details p { margin-block: .45rem; }
+.diary-art { display: block; width: 100%; height: 5.7rem; object-fit: contain; }
+.diary-filters { display: grid; gap: .55rem; }
+.diary-privacy { padding: .65rem .75rem; border: 1px solid var(--line); border-radius: var(--radius-control); }
+.diary-view button[aria-pressed=true] { color: var(--blue); background: var(--bubble-user) !important; }
+.diary-timeline { border-inline-start: 2px solid var(--line); padding-inline-start: .75rem; margin-inline-start: .35rem; }
+.diary-timeline:empty { display: none; }
+.diary-timeline h4 { color: var(--blue); margin: 1rem 0 .55rem; font-size: .9rem; }
+.diary-card {
+  margin: .55rem 0;
+  background: linear-gradient(160deg, var(--surface), color-mix(in srgb, var(--theme-sky) 9%, var(--surface)));
+}
+.diary-entry-heading { display: flex; justify-content: space-between; align-items: start; gap: .55rem; }
+.diary-entry-heading h5 { font-size: 1.05rem; overflow-wrap: anywhere; }
+.diary-entry-heading small, .diary-empty { color: var(--muted); }
+.diary-entry-heading button { flex: none; }
+.diary-copy { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; }
+.diary-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.diary-details { display: grid; gap: .4rem; border-top: 1px solid var(--line); margin-top: .6rem; padding-top: .5rem; }
+.diary-evidence { overflow-wrap: anywhere; }
+.usage-summary-list { display: grid; gap: .6rem; padding: 0; list-style: none; }
+.usage-summary-list li { padding: .65rem; border: 1px solid var(--line); border-radius: var(--radius-control); }
+.usage-summary-list p { margin: .35rem 0; }

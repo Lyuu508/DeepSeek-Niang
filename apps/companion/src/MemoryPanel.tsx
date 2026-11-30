@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ChatFailure, CompanionSnapshot, ManagedMemory, MemoryContext, MemoryEdit, MemoryState } from '@deepseek/contracts';
 import { failure, native, nativeAvailable, runtimeMode, searchManagedMemories } from './native';
 import { dateTime } from './CompanionPanel';
+import { DiaryPanel } from './DiaryPanel';
 
 const kinds: Record<string, string> = { episodic: '情景记忆', semantic: '语义记忆', relationship: '关系记忆', knowledge: '知识记忆' };
 const states: Record<MemoryState, string> = { active: '有效', completed: '已完成', superseded: '历史版本', dismissed: '已停用' };
@@ -39,7 +40,7 @@ export function MemoryPanel({ personaId, onError, onRefresh, onSource }: Props) 
   const [edit, setEdit] = useState<MemoryEdit>({ ...empty });
   const [hasSource, setHasSource] = useState(false);
   const [filter, setFilter] = useState('all');
-  const [tab, setTab] = useState<'memories' | 'shared'>('memories');
+  const [tab, setTab] = useState<'memories' | 'shared' | 'diary'>('memories');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -94,12 +95,15 @@ export function MemoryPanel({ personaId, onError, onRefresh, onSource }: Props) 
     : rows.filter(memory => filter === 'all' || (filter === 'event' ? memory.context?.is_event : memory.kind === filter));
 
   return <section className="settings-card memory-panel">
-    <div className="card-heading"><h2>{tab === 'shared' ? '共同回忆时间轴' : '分层长期记忆'}</h2>
-      <button disabled={!nativeAvailable || busy} onClick={() => void refresh().catch(e => onError(failure(e)))}>刷新记忆</button></div>
+    <div className="card-heading"><h2>{tab === 'diary' ? '记忆与上下文' : tab === 'shared' ? '共同回忆时间轴' : '分层长期记忆'}</h2>
+      {tab !== 'diary' && <button disabled={!nativeAvailable || busy} onClick={() => void refresh().catch(e => onError(failure(e)))}>刷新记忆</button>}</div>
     <nav className="button-row memory-tabs" aria-label="记忆页面">
       <button aria-current={tab === 'memories' ? 'page' : undefined} onClick={() => setTab('memories')}>长期记忆</button>
       <button aria-current={tab === 'shared' ? 'page' : undefined} onClick={() => setTab('shared')}>共同回忆</button>
+      <button aria-current={tab === 'diary' ? 'page' : undefined} onClick={() => setTab('diary')}>她的日记本</button>
     </nav>
+    {tab === 'diary' ? <DiaryPanel personaId={personaId} snapshot={data} onError={onError} onSource={onSource}
+      onRefresh={async () => { await refresh(); await onRefresh(); }}/>: <>
     {notice && <p className="notice" role="status">{notice}</p>}
     {tab === 'memories' && <>
       <form onSubmit={event => {
@@ -177,5 +181,6 @@ export function MemoryPanel({ personaId, onError, onRefresh, onSource }: Props) 
       })}
     </div>
     {data && !currentRows.length && <p>{term ? '没有匹配的记忆。' : tab === 'shared' ? '还没有收录来自聊天的共同回忆。' : '当前人格还没有符合条件的长期记忆。'}</p>}
+    </>}
   </section>;
 }

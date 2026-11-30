@@ -363,6 +363,10 @@ const CLEANUP: &[(&str, &str)] = &[
         "companion_proactive",
         "persona_id=?1 OR source_memory_id IN(SELECT id FROM memories WHERE persona_id=?1)",
     ),
+    ("companion_diary_attempts", "persona_id=?1"),
+    ("companion_diary_requests", "persona_id=?1"),
+    ("companion_diary", "persona_id=?1"),
+    ("companion_reflections", "persona_id=?1"),
     ("companion_interest_overrides", "persona_id=?1"),
     ("companion_mood_events", "persona_id=?1"),
     ("companion_bond_events", "persona_id=?1"),
@@ -560,13 +564,33 @@ fn redact_history(db: &Connection, id: &str) -> Result<()> {
             [id],
         )?;
     }
+    redact_events(
+        db,
+        id,
+        "(json_extract(e.wire,'$.table'),json_extract(e.wire,'$.key')) IN (SELECT table_name,row_key FROM persona_erased_keys WHERE persona_id=?1)",
+        id,
+        false,
+    )
+}
+
+pub(crate) fn redact_events(
+    db: &Connection,
+    id: &str,
+    predicate: &str,
+    value: &str,
+    diary: bool,
+) -> Result<()> {
+    let queue = if diary {
+        "lan_diary_erasure_queue"
+    } else {
+        "lan_erasure_queue"
+    };
     loop {
-        let mut query = db.prepare(
+        let mut query = db.prepare(&format!(
             "SELECT e.id,e.wire,d.trust_state='local' FROM lan_events e LEFT JOIN devices d ON d.id=e.origin
-             WHERE (json_extract(e.wire,'$.table'),json_extract(e.wire,'$.key')) IN
-               (SELECT table_name,row_key FROM persona_erased_keys WHERE persona_id=?1) LIMIT 128")?;
+             WHERE {predicate} LIMIT 128"))?;
         let page = query
-            .query_map([id], |row| {
+            .query_map([value], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -581,7 +605,7 @@ fn redact_history(db: &Connection, id: &str) -> Result<()> {
             let digest = sha256_hex(wire.as_bytes());
             if local {
                 db.execute(
-                    "INSERT OR IGNORE INTO lan_erasure_queue VALUES(?1,?2,?3)",
+                    &format!("INSERT OR IGNORE INTO {queue} VALUES(?1,?2,?3)"),
                     params![event, id, digest],
                 )?;
             }
@@ -631,6 +655,7 @@ pub(crate) fn erased_owner(
         ("from_memory_id", "memories"),
         ("to_memory_id", "memories"),
         ("source_memory_id", "memories"),
+        ("source_diary_id", "companion_diary"),
         ("source_memory_revision", "sync_events"),
         ("source_event_id", "sync_events"),
         ("delete_event_id", "sync_events"),

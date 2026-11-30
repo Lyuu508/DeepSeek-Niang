@@ -18,7 +18,7 @@ def sdk_command(tools, name, *args):
     return [str(tools/(name + ('.exe' if os.name == 'nt' else ''))), *args]
 
 
-def verify_reference(apk):
+def verify_reference(apk, version='0.0.1'):
     """Read the certificate from the actual historical APK, not a copied digest."""
     tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/36.0.0'
     signature = subprocess.check_output(sdk_command(tools,'apksigner','verify','--verbose','--print-certs',str(apk)), text=True)
@@ -26,9 +26,14 @@ def verify_reference(apk):
     assert certificates == [EXPECTED_CERT], 'Historical APK certificate differs; signing continuity must be investigated'
     badging = subprocess.check_output(sdk_command(tools,'aapt2','dump','badging',str(apk)), text=True)
     match = re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging)
-    assert match and match.groups() == ('io.local.deepseekcompanion', '1001', '0.0.1')
-    return {'reference_version': '0.0.1', 'application_id': match[1],
-            'sha256': hashlib.sha256(apk.read_bytes()).hexdigest(),
+    releases = json.loads((ROOT / 'VERSION_HISTORY.json').read_text())['releases']
+    previous = next(entry for entry in releases if entry['version'] == version)
+    digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    assert match and match.groups() == ('io.local.deepseekcompanion', str(previous['androidVersionCode']), version)
+    if previous.get('androidSha256'):
+        assert digest == previous['androidSha256'], 'Reference APK differs from the verified published binary'
+    return {'reference_version': version, 'version_code': previous['androidVersionCode'], 'application_id': match[1],
+            'sha256': digest,
             'signer_certificate_sha256': certificates[0], 'signature_verified': True,
             'apksigner_output': signature}
 
@@ -104,6 +109,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--apk', type=Path)
     parser.add_argument('--reference-apk', type=Path)
+    parser.add_argument('--reference-version', default='0.0.1')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--unsigned-ci', action='store_true')
     mode.add_argument('--test-package', action='store_true')
@@ -113,7 +119,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.reference_apk:
         assert not args.apk and not args.unsigned_ci and not args.test_package and not args.unsigned_test_ci
-        data = verify_reference(args.reference_apk)
+        data = verify_reference(args.reference_apk, args.reference_version)
     else:
         variant = 'debug' if args.test_package or args.unsigned_test_ci else 'release'
         packages = [args.apk] if args.apk else sorted(p for p in (ROOT / 'apps/companion/src-tauri/gen/android/app/build/outputs/apk').rglob('*.apk') if p.parent.name == variant)

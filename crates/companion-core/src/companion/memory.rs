@@ -599,7 +599,7 @@ impl Store {
         let predicates = terms
             .iter()
             .enumerate()
-            .map(|(i, _)| format!("instr(lower(m.text),?{})>0", i + 5))
+            .map(|(i, _)| format!("instr(lower(m.text),?{})>0", i + 6))
             .collect::<Vec<_>>()
             .join(" OR ");
         let fts = terms
@@ -614,6 +614,10 @@ impl Store {
             SqlValue::Text(topic.unwrap_or_default().into()),
             SqlValue::Text(fts),
             SqlValue::Text(self.profile_id.clone()),
+            SqlValue::Integer(i64::from(
+                self.companion_preferences(persona)?.archive_recollection
+                    && self.persona_settings(persona)?.include_history,
+            )),
         ];
         parameters.extend(terms.iter().cloned().map(SqlValue::Text));
         let mut q=self.conn.prepare(&format!(
@@ -625,6 +629,7 @@ impl Store {
              FROM memories m LEFT JOIN companion_memory_meta d ON d.memory_id=m.id
              LEFT JOIN companion_memory_context x ON x.memory_id=m.id LEFT JOIN companion_memory_usage u ON u.memory_id=m.id
              WHERE (m.persona_id IN ({MEMBERS}) OR (x.shared_with_personas=1 AND (m.profile_id=?4 OR m.profile_id IN (SELECT profile_id FROM lan_profiles))))
+             AND (coalesce(d.topic_key,'') NOT LIKE 'archive/%' OR (?5=1 AND m.persona_id IN ({MEMBERS})))
              AND m.is_deleted=0 AND m.sensitivity='api_allowed' AND coalesce(x.state,'active') IN ('active','completed')
              AND NOT EXISTS(SELECT 1 FROM persona_lifecycle l WHERE l.persona_id=m.persona_id AND l.state<>'active')
              AND (d.source_message_id IS NULL OR EXISTS(SELECT 1 FROM messages src WHERE src.id=d.source_message_id AND src.is_deleted=0))

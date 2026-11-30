@@ -1,6 +1,6 @@
 import {Channel,invoke,isTauri} from '@tauri-apps/api/core';
 import type {Bootstrap,ChatEvent,ChatFailure,ChatMessage,ChatSettings,Persona,Diagnostics,KeyStatus,MemoryRecord,PreparedChat,StartChat} from '@deepseek/contracts';
-import type {CompanionSnapshot,CompanionPreferences,ManagedMemory,MemoryEdit,LifeDiary,LifePlanInput} from '@deepseek/contracts';
+import type {CompanionSnapshot,CompanionPreferences,ManagedMemory,MemoryEdit,LifeDiary,LifePlanInput,DiaryEntry,DiaryQuery,DiaryChange,DiarySource,ModelPrice} from '@deepseek/contracts';
 import type {ChatImage} from './ChatAttachment';
 export const runtimeMode:'native'|'mock'|'preview'=isTauri()?'native':import.meta.env.DEV&&new URLSearchParams(location.search).get('test')==='mock'?'mock':'preview';
 export const nativeAvailable=runtimeMode!=='preview';
@@ -39,6 +39,15 @@ export function rememberDeviceClock(): Promise<void> {
 export function searchManagedMemories(personaId: string, search: string): Promise<ManagedMemory[]> {
  return call('search_managed_memories', {personaId, search});
 }
+export const diary = {
+ list: (personaId:string,query:DiaryQuery) => call<DiaryEntry[]>('diary_list',{personaId,query}),
+ change: (personaId:string,id:string,change:DiaryChange) => call<void>('diary_change',{personaId,id,change}),
+ request: (personaId:string) => call<void>('diary_request',{personaId}),
+ source: (personaId:string,id:string) => call<DiarySource>('diary_source',{personaId,id}),
+ export: (personaId:string,query:DiaryQuery) => call<string>('diary_export',{personaId,query}),
+};
+export function saveModelPrice(price:ModelPrice):Promise<void> { return call('save_model_price',{price}); }
+
 const channels=new Map<string,Channel<ChatEvent>>();
 const nativeApi:RuntimeAPI={
  createLifePlan:(personaId,input)=>call('life_plan_create',{personaId,input}),
