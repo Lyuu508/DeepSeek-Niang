@@ -2,12 +2,13 @@
 
 各版本的构建与实机测试范围见对应报告。
 
-## v0.1.3 · 自主回忆与她的日记本
+## v0.1.3 · 自主回忆与她的日记本（2026-11-30）
 
 - 新增独立日记本。DeepSeek 可根据原始聊天、实际视频分析或虚拟生活记录自主写作。内容保存在 SQLite，支持时间轴、日历、全文搜索、收藏、来源核对与 JSON 备份。
 - 模型可按需追加检索同一人格的原始聊天、长期记忆、事件、共同回忆和授权日记。后台可整理来自旧聊的细节和话题关联。
 - 经授权的日记可以触发主动分享。日记的聊天引用、主动分享及跨设备同步均有独立设置。
 - 扩展实际用量统计，支持缓存、推理 Token 和本地价格估算。SQLite 升至 schema 12，Android 版本代码为 1014。[使用与实现说明](docs/V013_AGENT_DIARY.md)
+- Windows 和 Android 已验证覆盖安装 v0.1.2。[正式发布](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.3) · [验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.3/TEST-REPORT.md)
 
 ## v0.1.2 · 记忆与人格成长更新（2026-11-25）
 

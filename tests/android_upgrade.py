@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -84,24 +85,42 @@ def launch():
     assert re.search(r'Status:\s*ok', shell('am', 'start', '-W', '-n', activity, timeout=90))
 
 
+def visible_write_confirmation(values, image):
+    if any(label and '已请求写日记' in label for label in values):
+        return True
+    # Android may omit a visible WebView status element from its accessibility tree.
+    if not shutil.which('tesseract') or not image.is_file():
+        return False
+    try:
+        observed = subprocess.check_output(
+            ['tesseract', str(image), 'stdout', '-l', 'chi_sim', '--psm', '11'],
+            text=True, stderr=subprocess.DEVNULL, timeout=15
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return '已请求写日记' in re.sub(r'\s+', '', observed)
+
+
 def capture_diary(evidence):
     if not tap('她的日记本'):
         return False
     labels = {node.get(key) for node in app_nodes() for key in ('text', 'content-desc')}
-    errors = ('OPERATION_FAILED', 'STORAGE_ERROR', 'INVALID_INPUT')
+    errors = ('OPERATION_FAILED', 'STORAGE_ERROR', 'INVALID_INPUT', 'DIARY_HOST_REQUIRED')
     if any(error in label for error in errors for label in labels if label):
         return False
     if '请她写一篇' not in labels or not snapshot(evidence, 'ANDROID-DIARY.png'):
         return False
     if not tap('请她写一篇'):
         return False
-    shell('input', 'swipe', '360', '1300', '360', '760', '400')
-    for _ in range(4):
+    filename = 'ANDROID-DIARY-REQUEST.png'
+    for attempt in range(4):
         labels = {node.get(key) for node in app_nodes() for key in ('text', 'content-desc')}
-        if any(label and '已请求写日记' in label for label in labels):
-            return True
         if any(error in label for error in errors for label in labels if label):
             return False
+        if snapshot(evidence, filename) and visible_write_confirmation(labels, evidence / filename):
+            return True
+        if attempt == 1:
+            shell('input', 'swipe', '360', '1280', '360', '1050', '450')
         time.sleep(0.5)
     return False
 
@@ -144,8 +163,9 @@ def main(original, candidate, evidence):
         assert report['webview_chat_visible'], 'Installed Android chat was not verified in WebView'
         assert snapshot(evidence), 'Android chat screenshot could not be captured'
         report['shared_memories_view_verified'] = capture_shared_memories(evidence)
-        report['diary_view_verified'] = capture_diary(evidence)
-        assert report['diary_view_verified'], 'Installed Android diary screen was not verified'
+        if tuple(map(int, details['version'].split('.'))) >= (0, 1, 3):
+            report['diary_view_verified'] = capture_diary(evidence)
+            assert report['diary_view_verified'], 'Installed Android diary screen and write request were not verified'
     finally:
         (evidence / 'ANDROID-UPGRADE.json').write_text(json.dumps(report, indent=2) + '\n')
         try:
