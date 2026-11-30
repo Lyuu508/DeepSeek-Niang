@@ -42,7 +42,7 @@ class LanArgs { var port: Int = 0; var instance: String = "" }
 class CompanionKeystorePlugin(private val activity: Activity) : Plugin(activity) {
     private val executor = Executors.newSingleThreadExecutor()
     private val nsd by lazy { activity.getSystemService(Context.NSD_SERVICE) as NsdManager }
-    private val candidates = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val candidates = ConcurrentHashMap<Pair<String, String>, Long>()
     private var discovery: NsdManager.DiscoveryListener? = null
     private var registration: NsdManager.RegistrationListener? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -61,18 +61,26 @@ class CompanionKeystorePlugin(private val activity: Activity) : Plugin(activity)
             override fun onDiscoveryStopped(type: String) {}
             override fun onStartDiscoveryFailed(type: String, error: Int) { candidates.clear(); lanError = "NSD_DISCOVERY_FAILED" }
             override fun onStopDiscoveryFailed(type: String, error: Int) {}
-            override fun onServiceLost(info: NsdServiceInfo) { candidates.remove(info.serviceName) }
+            override fun onServiceLost(info: NsdServiceInfo) {
+                candidates.keys.removeAll { it.first == info.serviceName }
+            }
             override fun onServiceFound(info: NsdServiceInfo) {
                 if (info.serviceName == args.instance) return
-                if (candidates.size >= 64) return
                 try {
                 @Suppress("DEPRECATION")
                 nsd.resolveService(info, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(service: NsdServiceInfo, code: Int) {}
                     override fun onServiceResolved(service: NsdServiceInfo) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        candidates.entries.removeAll { now - it.value >= 120000 }
                         @Suppress("DEPRECATION")
-                        val host = service.host?.hostAddress ?: return
-                        candidates[service.serviceName] = Pair("$host:${service.port}", android.os.SystemClock.elapsedRealtime())
+                        val hosts = if (Build.VERSION.SDK_INT >= 34) service.hostAddresses else listOfNotNull(service.host)
+                        for (ip in hosts) {
+                            val host = ip.hostAddress?.substringBefore('%') ?: continue
+                            val endpoint = if (host.contains(':')) "[$host]:${service.port}" else "$host:${service.port}"
+                            val key = Pair(service.serviceName, endpoint)
+                            if (candidates.size < 64 || candidates.containsKey(key)) candidates[key] = now
+                        }
                     }
                 })
                 } catch (_: Exception) { lanError = "NSD_RESOLVE_FAILED" }
@@ -119,8 +127,8 @@ class CompanionKeystorePlugin(private val activity: Activity) : Plugin(activity)
     fun pollLan(invoke: Invoke) {
         val list = JSONArray()
         val now = android.os.SystemClock.elapsedRealtime()
-        candidates.forEach { (name, value) -> if (now - value.second < 120000) {
-            list.put(JSObject().apply { put("instance", name); put("address", value.first) })
+        candidates.forEach { (key, seen) -> if (now - seen < 120000) {
+            list.put(JSObject().apply { put("instance", key.first); put("address", key.second) })
         } }
         invoke.resolve(JSObject().apply { put("candidates", list); put("error", lanError) })
     }

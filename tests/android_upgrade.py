@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 import xml.etree.ElementTree as ET
 
@@ -125,6 +126,34 @@ def capture_diary(evidence):
     return False
 
 
+def fixture_database(local, remote):
+    # The app is force-stopped. Copy the committed WAL with the database, if present.
+    for suffix in ('', '-wal'):
+        path = remote + suffix
+        if not suffix or shell('if', 'test', '-f', path + ';', 'then', 'echo', 'yes;', 'fi') == 'yes':
+            adb('pull', path, str(local) + suffix, timeout=45)
+
+
+def seed_existing_android_profile(directory):
+    from upgrade_database import seed
+    assert shell('getprop', 'ro.kernel.qemu') == '1', 'Private fixture seeding requires a disposable emulator'
+    adb('root')
+    adb('wait-for-device', timeout=25)
+    assert shell('id', '-u') == '0', 'This emulator cannot inspect a production profile for an upgrade test'
+    files = shell('find', f'/data/user/0/{APP}', '-name', 'companion.sqlite3').splitlines()
+    assert len(files) == 1 and re.fullmatch(r'/data/user/0/io\.local\.deepseekcompanion/[A-Za-z0-9/_.-]+', files[0]), 'Expected exactly one native database'
+    path = files[0]
+    local = directory / 'predecessor.sqlite3'
+    fixture_database(local, path)
+    record = seed(local)
+    stage = '/data/local/tmp/deepseek-upgrade-fixture.sqlite3'
+    adb('push', str(local), stage, timeout=45)
+    # Overwrite only the stopped emulator fixture. Keep the existing inode,
+    # owner and SELinux label. The verified copy has no WAL dependency.
+    shell('cat', stage, '>', path, '&&', 'rm', '-f', path + '-wal', path + '-shm', stage)
+    return path, record
+
+
 def main(original, candidate, evidence):
     details = json.loads((evidence / 'candidate.json').read_text())
     assert details['signature_verified'] and details['upgrade_compatible']
@@ -136,6 +165,8 @@ def main(original, candidate, evidence):
               'android_sdk': shell('getprop', 'ro.build.version.sdk'),
               'device_kind': 'Android emulator', 'physical_device_tested': False,
               'upgrade_installed': False, 'webview_chat_visible': False}
+    temporary = TemporaryDirectory(prefix='deepseek-android-upgrade-')
+    upgrade_fixture = None
     try:
         assert 'arm64-v8a' in shell('getprop', 'ro.product.cpu.abilist')
         assert b'Success' in adb('install', str(original), timeout=120)
@@ -149,6 +180,8 @@ def main(original, candidate, evidence):
             raise AssertionError('Published predecessor did not show its chat interface')
         report['original_chat_started'] = True
         shell('am', 'force-stop', APP)
+        if tuple(map(int, details['version'].split('.'))) >= (0, 1, 4):
+            upgrade_fixture = seed_existing_android_profile(Path(temporary.name))
         assert b'Success' in adb('install', '-r', str(candidate), timeout=120)
         assert install_time(details['version_code'], details['version']) == first
         report['upgrade_installed'] = True
@@ -161,12 +194,24 @@ def main(original, candidate, evidence):
                 break
             time.sleep(3)
         assert report['webview_chat_visible'], 'Installed Android chat was not verified in WebView'
+        if upgrade_fixture is not None:
+            from upgrade_database import verify
+            remote, record = upgrade_fixture
+            shell('am', 'force-stop', APP)
+            recovered = Path(temporary.name) / 'upgraded.sqlite3'
+            fixture_database(recovered, remote)
+            verify(recovered, record)
+            report['sqlite_before_and_after'] = 12
+            report['saved_profile_chat_memory_diary_verified'] = True
+            launch()
+            assert chat_visible(), 'Upgraded app did not reopen the verified profile'
         assert snapshot(evidence), 'Android chat screenshot could not be captured'
         report['shared_memories_view_verified'] = capture_shared_memories(evidence)
         if tuple(map(int, details['version'].split('.'))) >= (0, 1, 3):
             report['diary_view_verified'] = capture_diary(evidence)
             assert report['diary_view_verified'], 'Installed Android diary screen and write request were not verified'
     finally:
+        temporary.cleanup()
         (evidence / 'ANDROID-UPGRADE.json').write_text(json.dumps(report, indent=2) + '\n')
         try:
             (evidence / 'android-errors.log').write_bytes(adb('logcat', '-d', '-b', 'crash', '-t', '200', timeout=10))

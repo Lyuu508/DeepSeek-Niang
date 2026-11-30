@@ -61,9 +61,9 @@ pub async fn update_check(window: WebviewWindow, host: State<'_, UpdateHost>) ->
     let mut session = host.0.try_lock().map_err(|_| "UPDATE_BUSY")?;
     let latest = Updater::new()?.check(CURRENT, PLATFORM).await?;
     if !session.ready.as_ref().is_some_and(|value| {
-        latest.as_ref().is_some_and(|release| {
-            release.view.can_download && release.view.version == value.version
-        })
+        latest
+            .as_ref()
+            .is_some_and(|release| release.matches_download(value))
     }) {
         session.ready = None;
     }
@@ -152,6 +152,37 @@ fn android_action(app: &AppHandle, download: &Download, action: &str) -> Reply<&
     }
 }
 
+async fn snapshot_database(
+    app: &AppHandle,
+    state: &super::AppState,
+    folder: &str,
+) -> Reply<std::path::PathBuf> {
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "UPDATE_BACKUP_FAILED")?
+        .join(folder);
+    let store = state.0.store.clone();
+    tokio::task::spawn_blocking(move || {
+        store
+            .lock()
+            .map_err(|_| "UPDATE_BACKUP_FAILED")?
+            .backup_for_upgrade(&directory)
+            .map_err(|_| "UPDATE_BACKUP_FAILED")
+    })
+    .await
+    .map_err(|_| "UPDATE_BACKUP_FAILED")?
+}
+
+#[tauri::command]
+pub async fn backup_local_database(
+    window: WebviewWindow,
+    app_state: State<'_, super::AppState>,
+) -> Reply<std::path::PathBuf> {
+    require_main(&window)?;
+    snapshot_database(window.app_handle(), &app_state, "local-backups").await
+}
+
 #[tauri::command]
 pub async fn update_install(
     window: WebviewWindow,
@@ -175,25 +206,20 @@ pub async fn update_install(
     {
         return Err("UPDATE_CHECK_REQUIRED");
     }
+    let current = Updater::new()?.check(CURRENT, PLATFORM).await?;
+    if !session.ready.as_ref().is_some_and(|download| {
+        current
+            .as_ref()
+            .is_some_and(|release| release.matches_download(download))
+    }) {
+        session.latest = current;
+        session.ready = None;
+        return Err("UPDATE_CHECK_REQUIRED");
+    }
     let download = session.ready.take().ok_or("UPDATE_CHECK_REQUIRED")?;
     let result = async {
         verify(window.app_handle(), &download).await?;
-        let directory = window
-            .app_handle()
-            .path()
-            .app_data_dir()
-            .map_err(|_| "UPDATE_BACKUP_FAILED")?
-            .join("update-backups");
-        let store = app_state.0.store.clone();
-        tokio::task::spawn_blocking(move || {
-            store
-                .lock()
-                .map_err(|_| "UPDATE_BACKUP_FAILED")?
-                .backup_for_upgrade(&directory)
-                .map_err(|_| "UPDATE_BACKUP_FAILED")
-        })
-        .await
-        .map_err(|_| "UPDATE_BACKUP_FAILED")??;
+        snapshot_database(window.app_handle(), &app_state, "update-backups").await?;
         if app_state.0.active_request().is_some() {
             return Err("UPDATE_CHAT_BUSY");
         }

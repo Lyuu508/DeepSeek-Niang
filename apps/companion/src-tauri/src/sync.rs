@@ -186,6 +186,7 @@ pub async fn sync_command(
     id: Option<String>,
     text: Option<String>,
     address: Option<String>,
+    share_credentials: Option<bool>,
     host: State<'_, Arc<SyncHost>>,
 ) -> Result<serde_json::Value, String> {
     let host = host.inner().clone();
@@ -233,8 +234,12 @@ pub async fn sync_command(
         match action.as_str() {
             "enable" => {}
             "invite_quick" => {
-                return serde_json::to_value(service.invite_quick().map_err(sync_error)?)
-                    .map_err(|_| "PAIR_ERROR".into());
+                return serde_json::to_value(
+                    service
+                        .invite_quick(share_credentials.unwrap_or(false))
+                        .map_err(sync_error)?,
+                )
+                .map_err(|_| "PAIR_ERROR".into());
             }
             "pair_scanned" => service
                 .pair_scanned(text.as_deref().ok_or("PAIR_CODE_REQUIRED")?)

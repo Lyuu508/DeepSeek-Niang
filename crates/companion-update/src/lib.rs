@@ -56,6 +56,7 @@ pub struct UpdateView {
     pub notes: String,
     pub newer: bool,
     pub can_download: bool,
+    pub platform_supported: bool,
 }
 
 #[derive(Clone)]
@@ -91,7 +92,8 @@ fn parsed_release(release: Release, current: &str, platform: Platform) -> Result
         (matches.next().is_none()
             && asset.browser_download_url == expected
             && asset.state == "uploaded"
-            && (1..=max).contains(&asset.size))
+            && (1..=max).contains(&asset.size)
+            && asset_sha256(asset).is_some())
         .then(|| asset.clone())
     };
     let package = platform
@@ -109,6 +111,7 @@ fn parsed_release(release: Release, current: &str, platform: Platform) -> Result
             .collect(),
         newer,
         can_download: newer && package.is_some() && sums.is_some(),
+        platform_supported: !matches!(platform, Platform::Unavailable),
     };
     Ok(Latest {
         view,
@@ -305,17 +308,29 @@ fn hex(bytes: impl AsRef<[u8]>) -> String {
         .collect()
 }
 
+fn asset_sha256(asset: &Asset) -> Option<&str> {
+    let sha = asset.digest.as_deref()?.strip_prefix("sha256:")?;
+    (sha.len() == 64
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    .then_some(sha)
+}
+
 fn check_github_digest(asset: &Asset, sha256: &str) -> Result<()> {
-    if asset
-        .digest
-        .as_ref()
-        .is_some_and(|digest| digest != &format!("sha256:{sha256}"))
-    {
+    if asset_sha256(asset) != Some(sha256) {
         return Err("UPDATE_CHECKSUM_INVALID");
     }
     Ok(())
 }
 
+impl Latest {
+    pub fn matches_download(&self, download: &Download) -> bool {
+        self.view.can_download
+            && self.view.version == download.version
+            && self.package.as_ref().and_then(asset_sha256) == Some(download.sha256.as_str())
+    }
+}
 fn checksum_for(bytes: &[u8], filename: &str) -> Result<String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "UPDATE_CHECKSUM_INVALID")?;
     let mut matching = text.lines().filter_map(|line| {
@@ -360,7 +375,7 @@ mod tests {
 
     fn release(tag: &str) -> Release {
         let assets = ["DeepSeek-Niang_0.1.1_windows-x64-setup.exe", SUMS].map(|name|
-            json!({"name":name,"browser_download_url":format!("{RELEASES}{tag}/{name}"),"state":"uploaded","size":123}));
+            json!({"name":name,"browser_download_url":format!("{RELEASES}{tag}/{name}"),"state":"uploaded","size":123,"digest":format!("sha256:{}", "a".repeat(64))}));
         serde_json::from_value(json!({"tag_name":tag,"draft":false,"prerelease":false,
             "published_at":"2026-11-21T00:00:00Z","body":"changes","assets":assets}))
         .unwrap()
@@ -396,6 +411,32 @@ mod tests {
                 .view
                 .can_download
         );
+    }
+
+    #[test]
+    fn release_metadata_must_authenticate_both_asset_digests() {
+        for index in 0..2 {
+            let mut stable = release("v0.1.1");
+            stable.assets[index].digest = None;
+            let view = parsed_release(stable, "0.1.0", Platform::WindowsX64)
+                .unwrap()
+                .view;
+            assert!(view.newer && !view.can_download);
+        }
+        let stable = release("v0.1.1");
+        assert!(check_github_digest(&stable.assets[0], &"a".repeat(64)).is_ok());
+        assert!(check_github_digest(&stable.assets[0], &"b".repeat(64)).is_err());
+        let latest = parsed_release(stable, "0.1.0", Platform::WindowsX64).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let mut download = Download {
+            path: directory.path().join("fixture.exe"),
+            _directory: directory,
+            sha256: "a".repeat(64),
+            version: "0.1.1".into(),
+        };
+        assert!(latest.matches_download(&download));
+        download.sha256 = "b".repeat(64);
+        assert!(!latest.matches_download(&download));
     }
 
     #[test]

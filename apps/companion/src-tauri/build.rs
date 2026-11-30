@@ -38,6 +38,7 @@ fn main() {
         "chat_gallery",
         "sticker_catalog",
         "update_check",
+        "backup_local_database",
         "update_download",
         "update_install",
         "qwen_status",

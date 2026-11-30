@@ -17,6 +17,14 @@ Android 当前为 `io.local.deepseekcompanion.test2` / 1005，只证明与 v0.0.
 
 详见[签名与升级](docs/TEST_SIGNING_SETUP.md)、[数据保护](docs/USAGE.md#升级与数据保护)、[本版安全审查](docs/PHASE4_SECURITY_REVIEW.md)及[验证范围](docs/VALIDATION.md)。未选择项目许可证，也未将第三方依赖许可套用到本项目或素材。
 
+## v0.1.4 安全边界
+
+- 首次扫码与正式同步使用同端口上的两套 TLS 认证。扫码需要短期一次性邀请和证书固定，正式交换与配置分享都需要已配对的双向 TLS。每次请求验证设备 UUID、证书和撤销状态。
+- 电脑端勾选分享 API 配置后，二维码只表达本次授权。接收需要证书与一次性邀请都有效。已接收过的密钥由对应设备和提供商管理。
+- SQLite 快照存放在本机数据目录，仍包含聊天、日记和本地身份记录。API 私密凭据保持在 Windows Credential Manager 或 Android Keystore 保护的存储内。
+- GitHub HTTPS 发布元数据提供安装包摘要。Windows 应用内启动安装器需要通过 WinVerifyTrust，Android 应用内安装必须匹配已安装签名、包名和递增版本代码。
+- Android v0.1.4 使用正式身份 `io.local.deepseekcompanion` 和版本代码 1015。发布和验证记录见 [v0.1.4 审计](docs/V014_AUDIT.md)。
+
 ## 报告问题与敏感资料
 
 普通问题可在 [Issues](https://github.com/Lyuu508/DeepSeek-Niang/issues) 提供版本、系统、复现步骤和脱敏错误码。不要公开 Key、二维码、数据库、聊天正文、私钥或未经审查的日志。

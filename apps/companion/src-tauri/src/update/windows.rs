@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
     fs,
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
     os::windows::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
@@ -32,6 +32,29 @@ fn wide(value: &OsStr) -> Vec<u16> {
 }
 
 pub fn verify(path: &Path) -> Reply<()> {
+    // NSIS carries a PE header before its compressed installer contents.
+    let mut file = fs::File::open(path).map_err(|_| "UPDATE_SIGNATURE_INVALID")?;
+    let mut dos = [0_u8; 64];
+    file.read_exact(&mut dos)
+        .map_err(|_| "UPDATE_SIGNATURE_INVALID")?;
+    if dos[..2] != *b"MZ" {
+        return Err("UPDATE_SIGNATURE_INVALID");
+    }
+    let offset = u32::from_le_bytes([dos[60], dos[61], dos[62], dos[63]]);
+    if offset < 64 || offset > 1024 * 1024 {
+        return Err("UPDATE_SIGNATURE_INVALID");
+    }
+    let mut pe = [0_u8; 6];
+    file.seek(SeekFrom::Start(u64::from(offset)))
+        .map_err(|_| "UPDATE_SIGNATURE_INVALID")?;
+    file.read_exact(&mut pe)
+        .map_err(|_| "UPDATE_SIGNATURE_INVALID")?;
+    if &pe[..4] != b"PE\0\0" || ![0x014c, 0x8664].contains(&u16::from_le_bytes([pe[4], pe[5]])) {
+        return Err("UPDATE_SIGNATURE_INVALID");
+    }
+    // NSIS may use a 32-bit stub to install the x64 application; the signed
+    // release metadata selects the payload for the native application target.
+    drop(file);
     let path = wide(path.as_os_str());
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,

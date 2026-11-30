@@ -214,8 +214,13 @@ impl Store {
     pub fn life_diary(&self, p: &str, day: i64) -> Result<Value> {
         crate::persona::owner_exists(&self.conn, p, &self.profile_id)?;
         let offset = self.companion_preferences(p)?.timezone_offset_minutes;
-        let start = day * 86400000 - offset * 60000;
-        let end = start + 86400000;
+        let start = day
+            .checked_mul(super::intelligence::DAY_MS)
+            .and_then(|start| start.checked_sub(offset * 60_000))
+            .ok_or(Error::Invalid("life diary day"))?;
+        let end = start
+            .checked_add(super::intelligence::DAY_MS)
+            .ok_or(Error::Invalid("life diary day"))?;
         let mut q=self.conn.prepare("SELECT id,description,occurred_at_ms,kind,activity_id FROM companion_life_events WHERE persona_id=?1 AND occurred_at_ms>=?2 AND occurred_at_ms<?3 ORDER BY occurred_at_ms,id LIMIT 200")?;
         let events=q.query_map(params![p,start,end],|r|Ok(json!({"id":r.get::<_,String>(0)?,"text":r.get::<_,String>(1)?,"at_ms":r.get::<_,i64>(2)?,"kind":r.get::<_,String>(3)?,"source_id":r.get::<_,String>(4)?,"source_kind":"virtual_activity"})))?.collect::<std::result::Result<Vec<_>,_>>()?;
         let mut q=self.conn.prepare(&format!("SELECT m.id,m.content,m.created_at_ms FROM messages m JOIN conversation_personas c ON c.conversation_id=m.conversation_id WHERE c.persona_id IN ({MEMBERS}) AND m.role='user' AND m.is_deleted=0 AND m.created_at_ms>=?2 AND m.created_at_ms<?3 ORDER BY m.created_at_ms,m.id LIMIT 20"))?;

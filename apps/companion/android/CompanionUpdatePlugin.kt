@@ -16,6 +16,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 class CompanionUpdateFileProvider : FileProvider()
 
@@ -58,6 +59,11 @@ class CompanionUpdatePlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
         if (digest(hash.digest()) != args.sha256) throw IllegalArgumentException("UPDATE_CHECKSUM_INVALID")
+        ZipFile(file).use { archive ->
+            if (archive.getEntry("lib/arm64-v8a/libcompanion_app_lib.so")?.isDirectory != false) {
+                throw IllegalArgumentException("UPDATE_ANDROID_IDENTITY")
+            }
+        }
         val manager = activity.packageManager
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val installed = manager.getPackageInfo(activity.packageName, flags)

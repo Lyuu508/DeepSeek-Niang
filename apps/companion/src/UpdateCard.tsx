@@ -7,7 +7,7 @@ import { runtimeMode } from './native';
 
 type Check = {
   current_version: string;
-  latest: { version: string; published_at: string; notes: string; newer: boolean; can_download: boolean } | null;
+  latest: { version: string; published_at: string; notes: string; newer: boolean; can_download: boolean; platform_supported: boolean } | null;
   ready: boolean;
   previous_install_failed: boolean;
 };
@@ -19,7 +19,7 @@ const problems: { [key: string]: string } = {
   UPDATE_METADATA_INVALID: '正式发布的版本信息无法核验。',
   UPDATE_ASSET_MISSING: '该发行版未提供此平台的完整安装包及校验文件。',
   UPDATE_CHECKSUM_INVALID: '安装包的 SHA-256 校验未通过。请重新检查并下载。',
-  UPDATE_SIGNATURE_INVALID: 'Windows 无法验证安装包的数字签名，请联系发行方。',
+  UPDATE_SIGNATURE_INVALID: 'Windows 拒绝在应用内启动此安装包。请到项目正式发布页核对适用版本。',
   UPDATE_ANDROID_IDENTITY: 'APK 证书、安装身份或版本与当前应用不兼容，请保留现有安装和数据。',
   UPDATE_INSTALLER_FAILED: '未能启动系统安装程序。',
   UPDATE_STORAGE_FAILED: '无法写入本机下载目录，请检查空间和权限。',
@@ -41,7 +41,11 @@ export function UpdateCard({ version }: { version?: string }) {
     setError('');
     setHint('');
     try { await work(); }
-    catch (problem) { setError(problems[String(problem)] ?? '更新操作未完成。'); }
+    catch (problem) {
+      const code = String(problem);
+      if (code === 'UPDATE_CHECK_REQUIRED') setCheck(undefined);
+      setError(problems[code] ?? '更新操作未完成。');
+    }
     finally { setBusy(''); setProgress(undefined); }
   }
 
@@ -54,7 +58,7 @@ export function UpdateCard({ version }: { version?: string }) {
     </dl>
     {latest?.notes && <details className="update-notes"><summary>更新日志</summary><p>{latest.notes}</p></details>}
     {latest && !latest.newer && <p role="status">当前已是最新正式版。</p>}
-    {latest?.newer && !latest.can_download && <p role="status">这个版本尚无适用于当前平台的完整附件。</p>}
+    {latest?.newer && !latest.can_download && <p role="status">{latest.platform_supported ? '这个版本的安装附件尚未通过完整性校验。' : '应用内更新目前支持 Windows x64 和 Android ARM64。'}</p>}
     {check?.previous_install_failed && <p className="field-help">上一次安装未完成。请核对当前版本后再试。</p>}
     {check?.ready && <p role="status">安装包已下载并通过校验。</p>}
     <div className="button-row">

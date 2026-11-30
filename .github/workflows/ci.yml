@@ -56,7 +56,7 @@ jobs:
           package-manager-cache: false
       - name: Install locked tooling and dependencies
         run: |
-          rustup toolchain install 1.99.0 --profile minimal --component clippy
+          rustup toolchain install 1.99.0 --profile minimal --component clippy --component rustfmt
           rustup default 1.99.0
           npm ci --ignore-scripts
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
@@ -67,6 +67,11 @@ jobs:
         run: |
           evidence="$RUNNER_TEMP/deepseek-test-evidence"
           python3 scripts/run_logged.py "$evidence/version.txt" python3 scripts/version.py
+          python3 scripts/run_logged.py "$evidence/workspaces.txt" python3 scripts/check_workspaces.py
+          python3 scripts/run_logged.py "$evidence/rustfmt.txt" cargo fmt --all -- --check
+          python3 scripts/run_logged.py "$evidence/native-rustfmt.txt" cargo fmt --manifest-path apps/companion/src-tauri/Cargo.toml -- --check
+          python3 scripts/run_logged.py "$evidence/rust-check.txt" cargo check --workspace --all-targets --locked
+          python3 scripts/run_logged.py "$evidence/dependencies.txt" sh scripts/audit_dependencies.sh
           command -v ffmpeg
           command -v ffprobe
           COMPANION_VIDEO_MEDIA_TEST=1 python3 scripts/run_logged.py "$evidence/rust-tests.txt" cargo test --workspace --locked
@@ -76,6 +81,7 @@ jobs:
           python3 scripts/run_logged.py "$evidence/schema.txt" python3 scripts/check_schema.py
           python3 scripts/run_logged.py "$evidence/python-tests.txt" python3 -m unittest discover -s tests -p 'test_*.py'
           python3 scripts/run_logged.py "$evidence/sync-model.txt" node --test tests/sync-model.test.mjs
+          python3 scripts/run_logged.py "$evidence/typescript.txt" npm run typecheck
           python3 scripts/run_logged.py "$evidence/frontend.txt" npm run build
           python3 scripts/run_logged.py "$evidence/branding.txt" node scripts/check-branding.mjs
           python3 scripts/run_logged.py "$evidence/ocean-art.txt" node scripts/check-ocean-art.mjs

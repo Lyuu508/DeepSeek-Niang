@@ -66,9 +66,12 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: |
-          rustup toolchain install 1.99.0 --profile minimal --component clippy
+          rustup toolchain install 1.99.0 --profile minimal --component clippy --component rustfmt
           rustup default 1.99.0
           npm ci --ignore-scripts
+          python3 scripts/check_workspaces.py
+          cargo fmt --all -- --check
+          sh scripts/audit_dependencies.sh
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
           node --test tests/sync-model.test.mjs
@@ -122,6 +125,18 @@ jobs:
           mv release-files/android-upgrade/ANDROID-UPGRADE.json release-files/
           mv release-files/android-upgrade/ANDROID-APP.png release-files/
           rm -rf release-files/android-upgrade
+      - if: inputs.formal_release
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: windows-upgrade-*
+          path: windows-upgrade
+          merge-multiple: true
+      - if: inputs.formal_release
+        name: Attach Windows upgrade evidence for current release
+        run: |
+          if test -f windows-upgrade/WINDOWS-UPGRADE.json; then
+            cp windows-upgrade/WINDOWS-UPGRADE.json release-files/
+          fi
       - name: Publish only after both validated native builds and tests succeed
         env:
           GH_TOKEN: ${{ github.token }}

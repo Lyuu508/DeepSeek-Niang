@@ -99,6 +99,42 @@ jobs:
           ARTIFACT_URL: ${{ steps.windows_artifact.outputs.artifact-url }}
         run: |
           "Windows EXE installer, SHA256SUMS and native install smoke report: $env:ARTIFACT_URL" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+  windows-upgrade:
+    needs: windows
+    if: inputs.android_production_candidate || inputs.signed_android
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Determine whether the upgrade fixture is present
+        id: fixture
+        shell: pwsh
+        run: |
+          $Version = [version]((Get-Content -Raw VERSION.json | ConvertFrom-Json).version)
+          $Required = $Version -ge [version]'0.1.4'
+          "required=$($Required.ToString().ToLowerInvariant())" | Out-File $env:GITHUB_OUTPUT -Append
+      - if: steps.fixture.outputs.required == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: windows-package-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-candidate
+      - if: steps.fixture.outputs.required == 'true'
+        name: Verify published predecessor, Unicode NSIS upgrade and saved profile
+        shell: pwsh
+        run: .github/scripts/windows-upgrade.ps1 -CandidateRoot (Join-Path $env:RUNNER_TEMP 'windows-candidate')
+      - if: steps.fixture.outputs.required == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-upgrade-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-upgrade-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 60

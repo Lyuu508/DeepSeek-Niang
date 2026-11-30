@@ -121,7 +121,7 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           git show "$HARNESS_SHA:tests/android_upgrade.py" > "$RUNNER_TEMP/android_upgrade.py"
-          python3 "$RUNNER_TEMP/android_upgrade.py" "$RUNNER_TEMP/original.apk" "$RUNNER_TEMP/candidate.apk" "$EVIDENCE"
+          PYTHONPATH="$PWD/tests" python3 "$RUNNER_TEMP/android_upgrade.py" "$RUNNER_TEMP/original.apk" "$RUNNER_TEMP/candidate.apk" "$EVIDENCE"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

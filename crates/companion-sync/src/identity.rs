@@ -6,6 +6,7 @@ use ring::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, Zeroizing};
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -42,11 +43,14 @@ pub struct PublicIdentity {
 }
 impl PublicIdentity {
     pub fn validate(&self) -> Result<()> {
-        uuid::Uuid::parse_str(&self.id).map_err(|_| Error::Invalid)?;
-        if self.name.trim().is_empty()
+        let id = uuid::Uuid::parse_str(&self.id).map_err(|_| Error::Invalid)?;
+        if id.to_string() != self.id
+            || self.name.trim().is_empty()
             || self.name.len() > 100
             || unhex(&self.signing_key)?.len() != 32
             || unhex(&self.certificate)?.len() > 2048
+            || self.certificate.bytes().any(|ch| ch.is_ascii_uppercase())
+            || self.signing_key.bytes().any(|ch| ch.is_ascii_uppercase())
         {
             return Err(Error::Invalid);
         }
@@ -65,9 +69,15 @@ struct PrivateIdentity {
     cert: String,
     seed: String,
 }
+impl Drop for PrivateIdentity {
+    fn drop(&mut self) {
+        self.tls.zeroize();
+        self.seed.zeroize();
+    }
+}
 pub struct Identity {
     pub public: PublicIdentity,
-    pub(crate) key: Vec<u8>,
+    pub(crate) key: Zeroizing<Vec<u8>>,
     signer: Ed25519KeyPair,
 }
 impl Identity {
@@ -93,18 +103,18 @@ impl Identity {
             }
             Err(_) => return Err(Error::Vault),
         };
-        let signer = Ed25519KeyPair::from_seed_unchecked(&unhex(&private.seed)?)
-            .map_err(|_| Error::Crypto)?;
+        let seed = Zeroizing::new(unhex(&private.seed)?);
+        let signer = Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| Error::Crypto)?;
         let public = PublicIdentity {
             id: id.into(),
             name: name.into(),
-            certificate: private.cert,
+            certificate: private.cert.clone(),
             signing_key: hex(signer.public_key().as_ref()),
         };
         public.validate()?;
         Ok(Self {
             public,
-            key: unhex(&private.tls)?,
+            key: Zeroizing::new(unhex(&private.tls)?),
             signer,
         })
     }

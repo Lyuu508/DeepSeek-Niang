@@ -815,3 +815,17 @@ fn schema11_journal_upgrade_preserves_outstanding_share_receipts_and_backup() {
         "disabled"
     );
 }
+
+#[test]
+fn invalid_life_diary_day_is_rejected_before_time_arithmetic_wraps() {
+    let (store, persona) = setup();
+    assert!(matches!(
+        store.life_diary(&persona, i64::MAX),
+        Err(Error::Invalid("life diary day"))
+    ));
+    assert!(matches!(
+        store.life_diary(&persona, i64::MIN),
+        Err(Error::Invalid("life diary day"))
+    ));
+    assert_eq!(store.life_diary(&persona, 20000).unwrap()["day"], 20000);
+}

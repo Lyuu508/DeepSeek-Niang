@@ -4,6 +4,7 @@ use companion_core::{
     event::Entity,
 };
 use companion_secrets::{Secret, VaultError};
+use std::net::TcpListener;
 struct MemoryVault(Mutex<Option<String>>);
 impl SecretStore for MemoryVault {
     fn backend_name(&self) -> &'static str {
@@ -50,6 +51,17 @@ fn trust(a: &SyncService, b: &SyncService) {
         .lan_trust(&peer(&b.identity.public, None))
         .unwrap();
 }
+impl SyncService {
+    fn import_fixture(&self, id: &str, events: &[Change]) -> Result<usize> {
+        self.capture()?;
+        let mut store = self.store.lock().unwrap();
+        let peer = store
+            .lan_peer(id)?
+            .filter(|peer| !peer.revoked)
+            .ok_or(Error::Authentication)?;
+        Self::import(&mut store, &peer, events)
+    }
+}
 fn transfer(a: &SyncService, b: &SyncService) -> Result<()> {
     loop {
         a.capture()?;
@@ -58,7 +70,7 @@ fn transfer(a: &SyncService, b: &SyncService) -> Result<()> {
         if events.is_empty() {
             return Ok(());
         }
-        b.import(&a.identity.public.id, &events)?;
+        b.import_fixture(&a.identity.public.id, &events)?;
     }
 }
 #[test]
@@ -174,7 +186,7 @@ fn real_tls_persona_recycle_restore_and_delete_survive_offline_edits() {
     pc.capture().unwrap();
     phone.capture().unwrap();
     let code = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
     phone.pair_scanned(&code.text).unwrap();
     phone.tick().unwrap();
@@ -241,14 +253,17 @@ fn signatures_tamper_duplicates_gaps_unknown_origin_and_revocation() {
     assert!(!events.is_empty());
     let mut bad = events.clone();
     bad[0].clock += 1;
-    assert!(b.import(&a.identity.public.id, &bad).is_err());
-    assert!(b.import(&a.identity.public.id, &events[1..]).is_err());
-    b.import(&a.identity.public.id, &events).unwrap();
-    assert_eq!(b.import(&a.identity.public.id, &events).unwrap(), 0);
+    assert!(b.import_fixture(&a.identity.public.id, &bad).is_err());
+    assert!(
+        b.import_fixture(&a.identity.public.id, &events[1..])
+            .is_err()
+    );
+    b.import_fixture(&a.identity.public.id, &events).unwrap();
+    assert_eq!(b.import_fixture(&a.identity.public.id, &events).unwrap(), 0);
     b.revoke(&a.identity.public.id).unwrap();
-    assert!(b.import(&a.identity.public.id, &events).is_err());
+    assert!(b.import_fixture(&a.identity.public.id, &events).is_err());
     let c = service();
-    assert!(c.import(&a.identity.public.id, &events).is_err());
+    assert!(c.import_fixture(&a.identity.public.id, &events).is_err());
     a.stop();
     b.stop();
     c.stop();
@@ -341,29 +356,26 @@ fn pair_requires_both_confirmations_token_expiry_and_private_addresses() {
         .unwrap(),
     );
     assert!(matches!(
-        a.handle(
-            Request::Pair {
-                session: invite.session.clone(),
-                token: invite.token.clone(),
-                identity: b.identity.public.clone(),
-                signature,
-                tls_signature: b
-                    .identity
-                    .sign_tls(
-                        &pair_bytes(
-                            &invite.session,
-                            &invite.token,
-                            &b.identity.public,
-                            &a.identity.public.certificate,
-                            false
-                        )
-                        .unwrap()
+        a.handle_pair(PairRequest::Pair {
+            session: invite.session.clone(),
+            token: invite.token.clone(),
+            identity: b.identity.public.clone(),
+            signature,
+            tls_signature: b
+                .identity
+                .sign_tls(
+                    &pair_bytes(
+                        &invite.session,
+                        &invite.token,
+                        &b.identity.public,
+                        &a.identity.public.certificate,
+                        false
                     )
-                    .unwrap(),
-                confirm: false
-            },
-            None
-        )
+                    .unwrap()
+                )
+                .unwrap(),
+            confirm: false
+        })
         .unwrap(),
         Reply::Waiting
     ));
@@ -381,46 +393,40 @@ fn pair_requires_both_confirmations_token_expiry_and_private_addresses() {
         .unwrap(),
     );
     assert!(matches!(
-        a.handle(
-            Request::Pair {
-                session: invite.session.clone(),
-                token: invite.token.clone(),
-                identity: b.identity.public.clone(),
-                signature,
-                tls_signature: b
-                    .identity
-                    .sign_tls(
-                        &pair_bytes(
-                            &invite.session,
-                            &invite.token,
-                            &b.identity.public,
-                            &a.identity.public.certificate,
-                            true
-                        )
-                        .unwrap()
+        a.handle_pair(PairRequest::Pair {
+            session: invite.session.clone(),
+            token: invite.token.clone(),
+            identity: b.identity.public.clone(),
+            signature,
+            tls_signature: b
+                .identity
+                .sign_tls(
+                    &pair_bytes(
+                        &invite.session,
+                        &invite.token,
+                        &b.identity.public,
+                        &a.identity.public.certificate,
+                        true
                     )
-                    .unwrap(),
-                confirm: true
-            },
-            None
-        )
+                    .unwrap()
+                )
+                .unwrap(),
+            confirm: true
+        })
         .unwrap(),
         Reply::Paired { .. }
     ));
     a.invite().unwrap();
     a.window.lock().unwrap().as_mut().unwrap().expires = Instant::now() - Duration::from_secs(1);
     assert!(
-        a.handle(
-            Request::Pair {
-                session: "wrong".into(),
-                token: random().unwrap(),
-                identity: b.identity.public.clone(),
-                signature: String::new(),
-                tls_signature: String::new(),
-                confirm: true
-            },
-            None
-        )
+        a.handle_pair(PairRequest::Pair {
+            session: "wrong".into(),
+            token: random().unwrap(),
+            identity: b.identity.public.clone(),
+            signature: String::new(),
+            tls_signature: String::new(),
+            confirm: true
+        })
         .is_err()
     );
     assert!(transport::address("8.8.8.8:443").is_err());
@@ -472,7 +478,7 @@ fn accepted_nonblocking_socket_waits_for_real_tls_client() {
         vec![CertificateDer::from(
             unhex(&client.identity.public.certificate).unwrap(),
         )],
-        PrivatePkcs8KeyDer::from(client.identity.key.clone()).into(),
+        PrivatePkcs8KeyDer::from(client.identity.key.to_vec()).into(),
     )
     .unwrap();
     let connection = rustls::ClientConnection::new(
@@ -483,7 +489,7 @@ fn accepted_nonblocking_socket_waits_for_real_tls_client() {
     let mut tls = rustls::StreamOwned::new(connection, socket);
     transport::write(
         &mut tls,
-        &Request::Exchange {
+        &AuthenticatedRequest::Exchange {
             schema: companion_core::storage::SCHEMA_VERSION,
             id: client.identity.public.id.clone(),
             cursor: 0,
@@ -529,7 +535,7 @@ fn real_tls13_mutual_auth_pinning_and_reconnect() {
         &address,
         &foreign.identity.public.certificate,
         true,
-        &Request::Exchange {
+        &AuthenticatedRequest::Exchange {
             schema: companion_core::storage::SCHEMA_VERSION,
             id: b.identity.public.id.clone(),
             cursor: 0,
@@ -537,20 +543,23 @@ fn real_tls13_mutual_auth_pinning_and_reconnect() {
         },
     );
     assert!(result.is_err());
-    let result: Reply = transport::request(
+    let sync = AuthenticatedRequest::Exchange {
+        schema: companion_core::storage::SCHEMA_VERSION,
+        id: b.identity.public.id.clone(),
+        cursor: 0,
+        events: vec![],
+    };
+    let result: Result<Reply> =
+        transport::client_request(None, &address, &a.identity.public.certificate, false, &sync);
+    assert!(result.is_err());
+    let result: Result<Reply> = transport::request(
         &foreign.identity,
         &address,
         &a.identity.public.certificate,
-        false,
-        &Request::Exchange {
-            schema: companion_core::storage::SCHEMA_VERSION,
-            id: b.identity.public.id.clone(),
-            cursor: 0,
-            events: vec![],
-        },
-    )
-    .unwrap();
-    assert!(matches!(result, Reply::Failure { .. }));
+        true,
+        &sync,
+    );
+    assert!(result.is_err());
     a.revoke(&b.identity.public.id).unwrap();
     assert!(
         b.exchange(&peer(&a.identity.public, None), &address)
@@ -589,7 +598,7 @@ fn paginated_incremental_batches_ack_only_committed_data_and_survive_reopen() {
         .unwrap();
     let mut malformed = page.clone();
     malformed.last_mut().unwrap().signature = "00".repeat(64);
-    assert!(b.import(&a.identity.public.id, &malformed).is_err());
+    assert!(b.import_fixture(&a.identity.public.id, &malformed).is_err());
     assert_eq!(
         b.store
             .lock()
@@ -756,7 +765,7 @@ fn quick_scan_real_tls_pairs_once_and_syncs_without_extra_confirmation() {
         .create_persona("扫码空间", "合成测试")
         .unwrap();
     let address = format!("127.0.0.1:{}", pc.port);
-    let code = pc.make_invite(vec![address], true).unwrap();
+    let code = pc.make_invite(vec![address], true, false).unwrap();
     assert!(pc.status().unwrap().pairing_code_active);
     phone.pair_scanned(&code.text).unwrap();
     phone.tick().unwrap();
@@ -799,14 +808,13 @@ fn quick_scan_real_tls_pairs_once_and_syncs_without_extra_confirmation() {
             .iter()
             .any(|m| m.content == "扫码后的消息")
     );
-    // A lost TLS reply may be retried by the same proved identity, not another phone.
-    phone.pair_scanned(&code.text).unwrap();
+    assert!(phone.pair_scanned(&code.text).is_err());
     let other = service();
     assert!(other.pair_scanned(&code.text).is_err());
     pc.revoke(&phone.identity.public.id).unwrap();
     assert!(phone.pair_scanned(&code.text).is_err());
     let qr = pc
-        .make_invite(vec![format!("192.168.1.20:{}", pc.port)], true)
+        .make_invite(vec![format!("192.168.1.20:{}", pc.port)], true, false)
         .unwrap();
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache/phase2-quick-qr.json");
@@ -831,6 +839,11 @@ fn qr_quick_flag_cannot_replace_desktop_consent_in_legacy_pairing() {
     qr["addresses"] = serde_json::json!([format!("127.0.0.1:{}", pc.port)]);
     assert!(matches!(
         phone.pair_scanned(&qr.to_string()),
+        Err(Error::Version)
+    ));
+    qr["version"] = serde_json::json!(QUICK_VERSION);
+    assert!(matches!(
+        phone.pair_scanned(&qr.to_string()),
         Err(Error::Confirmation)
     ));
     assert!(pc.store.lock().unwrap().lan_peers().unwrap().is_empty());
@@ -844,7 +857,7 @@ fn scan_validates_all_endpoints_before_any_network_request() {
     let pc = service();
     let phone = service();
     let code = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
     let original: serde_json::Value = serde_json::from_str(&code.text).unwrap();
     for invalid in [
@@ -870,13 +883,13 @@ fn quick_qr_expiry_cancellation_and_attempt_limit_are_enforced() {
     let pc = service();
     let phone = service();
     let endpoints = vec![format!("127.0.0.1:{}", pc.port)];
-    let code = pc.make_invite(endpoints.clone(), true).unwrap();
+    let code = pc.make_invite(endpoints.clone(), true, false).unwrap();
     pc.window.lock().unwrap().as_mut().unwrap().expires = Instant::now() - Duration::from_secs(1);
     assert!(phone.pair_scanned(&code.text).is_err());
-    let code = pc.make_invite(endpoints.clone(), true).unwrap();
+    let code = pc.make_invite(endpoints.clone(), true, false).unwrap();
     pc.cancel_pair();
     assert!(phone.pair_scanned(&code.text).is_err());
-    let code = pc.make_invite(endpoints, true).unwrap();
+    let code = pc.make_invite(endpoints, true, false).unwrap();
     let mut invalid: serde_json::Value = serde_json::from_str(&code.text).unwrap();
     invalid["token"] = serde_json::json!("00".repeat(32));
     for _ in 0..5 {
@@ -937,7 +950,7 @@ fn qr_pairing_uses_one_host_persona_and_preserves_ids_across_repeat_scan_and_off
         .save_persona_settings(&host, &settings)
         .unwrap();
     let code = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
     phone.pair_scanned(&code.text).unwrap();
     for _ in 0..3 {
@@ -1006,7 +1019,10 @@ fn qr_pairing_uses_one_host_persona_and_preserves_ids_across_repeat_scan_and_off
             .iter()
             .any(|m| m.id == pc_id)
     ); // 9
-    phone.pair_scanned(&code.text).unwrap();
+    let fresh_code = pc
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
+        .unwrap();
+    phone.pair_scanned(&fresh_code.text).unwrap();
     phone.tick().unwrap();
     assert_eq!(phone.store.lock().unwrap().personas().unwrap().len(), 1);
     assert_eq!(phone.store.lock().unwrap().lan_peers().unwrap().len(), 1); // 10
@@ -1043,7 +1059,7 @@ fn pairing_never_merges_user_created_same_name_personas() {
         .create_persona("DeepSeek娘", "主人手动创建的人格")
         .unwrap();
     let code = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
     phone.pair_scanned(&code.text).unwrap();
     phone.tick().unwrap();
@@ -1082,7 +1098,7 @@ fn paired_canonical_persona_survives_actual_host_disconnect_and_restart() {
     let host = store.lock().unwrap().profile_id.clone();
     let identity = pc.identity.public.clone();
     let address = format!("127.0.0.1:{}", pc.port);
-    let code = pc.make_invite(vec![address.clone()], true).unwrap();
+    let code = pc.make_invite(vec![address.clone()], true, false).unwrap();
     phone.pair_scanned(&code.text).unwrap();
     phone.tick().unwrap();
     phone.tick().unwrap();
@@ -1131,7 +1147,7 @@ fn real_tls_sync_converges_bond_mood_memory_preferences_and_virtual_life() {
     phone.capture().unwrap();
     let host = pc.store.lock().unwrap().profile_id.clone();
     let code = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
     phone.pair_scanned(&code.text).unwrap();
     phone.tick().unwrap();
@@ -1362,7 +1378,7 @@ fn signed_but_false_relationship_evidence_is_rejected_atomically() {
         .fields
         .insert("kind".into(), serde_json::json!("promise_kept"));
     event.signature = a.identity.sign(&event.signing_bytes().unwrap());
-    assert!(b.import(&a.identity.public.id, &forged).is_err());
+    assert!(b.import_fixture(&a.identity.public.id, &forged).is_err());
     assert_eq!(
         b.store
             .lock()
@@ -1371,7 +1387,7 @@ fn signed_but_false_relationship_evidence_is_rejected_atomically() {
             .unwrap(),
         cursor
     );
-    b.import(&a.identity.public.id, &original).unwrap();
+    b.import_fixture(&a.identity.public.id, &original).unwrap();
     assert_eq!(
         b.store
             .lock()
@@ -1429,7 +1445,7 @@ fn upgraded_v4_queued_persona_and_usage_rows_sync_over_real_tls_without_resignin
         &format!("127.0.0.1:{}", phone.port),
         &phone.identity.public.certificate,
         true,
-        &Request::Exchange {
+        &AuthenticatedRequest::Exchange {
             schema: companion_core::storage::SCHEMA_VERSION,
             id: pc.identity.public.id.clone(),
             cursor: 0,
@@ -1443,7 +1459,12 @@ fn upgraded_v4_queued_persona_and_usage_rows_sync_over_real_tls_without_resignin
         _ => panic!("Expected an authenticated committed batch"),
     }
     // An identical replay must remain identical and idempotent, including its signature.
-    assert_eq!(phone.import(&pc.identity.public.id, &events).unwrap(), 0);
+    assert_eq!(
+        phone
+            .import_fixture(&pc.identity.public.id, &events)
+            .unwrap(),
+        0
+    );
     let store = phone.store.lock().unwrap();
     assert_eq!(store.personas().unwrap().len(), 1);
     assert_eq!(store.active_persona_id().unwrap(), authority.persona_id);
@@ -1483,7 +1504,7 @@ fn explicit_scan_copies_api_only_over_mutual_tls_and_never_into_qr_or_sqlite() {
     pc.configure_api_vault(source.clone()).unwrap();
     phone.configure_api_vault(target.clone()).unwrap();
     let qr = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, true)
         .unwrap();
     assert!(!qr.text.contains(key.expose()) && !qr.svg.contains(key.expose()));
     phone.pair_scanned(&qr.text).unwrap();
@@ -1512,7 +1533,7 @@ fn explicit_scan_copies_api_only_over_mutual_tls_and_never_into_qr_or_sqlite() {
     phone.tick().unwrap();
     assert!(target.get().unwrap().expose() == key.expose());
     let next = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, true)
         .unwrap();
     phone.pair_scanned(&next.text).unwrap();
     assert!(target.get().unwrap().expose() == key.expose());
@@ -1537,33 +1558,48 @@ fn key_handoff_rejects_anonymous_other_device_wrong_token_expiry_and_revocation(
         "fixture-only-secret-handoff".into(),
     ))));
     pc.configure_api_vault(source).unwrap();
+    phone
+        .configure_api_vault(Arc::new(MemoryVault(Mutex::new(None))))
+        .unwrap();
     let qr = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, true)
         .unwrap();
     phone.pair_scanned(&qr.text).unwrap();
     trust(&pc, &other);
     trust(&other, &pc);
     let invite: Invitation = serde_json::from_str(&qr.text).unwrap();
-    let request = |token: String| Request::CredentialHandoff {
+    let request = |token: String| AuthenticatedRequest::CredentialHandoff {
         session: invite.session.clone(),
         token,
         id: phone.identity.public.id.clone(),
     };
     let endpoint = format!("127.0.0.1:{}", pc.port);
-    for (caller, mtls, token) in [
-        (&phone, false, invite.token.clone()),
-        (&other, true, invite.token.clone()),
-        (&phone, true, "00".repeat(32)),
-    ] {
-        let result: Reply = transport::request(
-            &caller.identity,
+    let anonymous: Result<Reply> = transport::client_request(
+        None,
+        &endpoint,
+        &pc.identity.public.certificate,
+        false,
+        &request(invite.token.clone()),
+    );
+    assert!(anonymous.is_err());
+    let wrong_device: Result<Reply> = transport::request(
+        &other.identity,
+        &endpoint,
+        &pc.identity.public.certificate,
+        true,
+        &request(invite.token.clone()),
+    );
+    assert!(wrong_device.is_err());
+    for token in ["00".repeat(32), invite.token.clone()] {
+        let reply: Reply = transport::request(
+            &phone.identity,
             &endpoint,
             &pc.identity.public.certificate,
-            mtls,
+            true,
             &request(token),
         )
         .unwrap();
-        assert!(matches!(result, Reply::Failure { .. }));
+        assert!(matches!(reply, Reply::Failure { .. }));
     }
     pc.window.lock().unwrap().as_mut().unwrap().expires = Instant::now();
     let result: Reply = transport::request(
@@ -1619,7 +1655,7 @@ fn phone_secure_storage_failure_keeps_the_authenticated_persona_and_chat_sync() 
     let persona = pc.store.lock().unwrap().profile_id.clone();
     let message = synthetic_chat(&pc, &persona, "应保留的同步聊天");
     let qr = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, true)
         .unwrap();
     assert!(matches!(
         phone.pair_scanned(&qr.text),
@@ -1657,7 +1693,7 @@ fn scanning_a_computer_without_api_key_preserves_the_phone_key() {
     ))));
     phone.configure_api_vault(target.clone()).unwrap();
     let qr = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, true)
         .unwrap();
     phone.pair_scanned(&qr.text).unwrap();
     assert!(target.get().unwrap().expose() == "fixture-only-existing-phone-key");
@@ -1678,7 +1714,7 @@ fn windows_host_keeps_successful_phone_initiated_sync_without_reverse_discovery(
     pc.configure_platform(true, false);
     phone.configure_platform(false, true);
     let qr = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
     phone.pair_scanned(&qr.text).unwrap();
     assert!(
@@ -1735,7 +1771,7 @@ fn inaccessible_computer_api_storage_does_not_block_pairing_or_persona_sync() {
         .configure_api_vault(Arc::new(MemoryVault(Mutex::new(None))))
         .unwrap();
     let qr = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, true)
         .unwrap();
     assert!(matches!(
         phone.pair_scanned(&qr.text),
@@ -1771,7 +1807,7 @@ fn stage4_real_tls_plan_outcomes_and_share_receipts_dedupe_on_both_devices() {
     phone.capture().unwrap();
     let p = pc.store.lock().unwrap().active_persona_id().unwrap();
     let code = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
     phone.pair_scanned(&code.text).unwrap();
     phone.tick().unwrap();
@@ -1887,7 +1923,7 @@ fn paired_provider_configs_pass_only_inside_mutual_tls() {
     });
     phone.configure_provider_handoff(target.clone()).unwrap();
     let qr = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, true)
         .unwrap();
     assert!(!qr.text.contains("fixture-qwen-key") && !qr.svg.contains("fixture-speech-key"));
     phone.pair_scanned(&qr.text).unwrap();
@@ -1980,7 +2016,7 @@ fn diary_opt_in_mobile_request_and_terminal_deletion_use_authenticated_sync() {
         .unwrap();
     }
     let offer = pc
-        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true)
+        .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
     phone.pair_scanned(&offer.text).unwrap();
     phone.tick().unwrap();
@@ -2071,4 +2107,203 @@ fn diary_opt_in_mobile_request_and_terminal_deletion_use_authenticated_sync() {
             .title,
         "雨燕"
     );
+}
+
+#[test]
+fn bootstrap_does_not_authorize_data_and_pairing_does_not_grant_credentials() {
+    let host = service();
+    let phone = service();
+    host.configure_platform(true, false);
+    host.configure_api_vault(Arc::new(MemoryVault(Mutex::new(Some(
+        "fixture-private-token".into(),
+    )))))
+    .unwrap();
+    let phone_vault = Arc::new(MemoryVault(Mutex::new(None)));
+    phone.configure_api_vault(phone_vault.clone()).unwrap();
+    let endpoint = format!("127.0.0.1:{}", host.port);
+    let qr = host
+        .make_invite(vec![endpoint.clone()], true, false)
+        .unwrap();
+    let invite: Invitation = serde_json::from_str(&qr.text).unwrap();
+    assert!(!invite.credentials);
+    let request = AuthenticatedRequest::Exchange {
+        schema: companion_core::storage::SCHEMA_VERSION,
+        id: phone.identity.public.id.clone(),
+        cursor: 0,
+        events: vec![],
+    };
+    let reply: Result<Reply> = transport::client_request(
+        None,
+        &endpoint,
+        &host.identity.public.certificate,
+        true,
+        &request,
+    );
+    assert!(reply.is_err());
+    assert!(host.store.lock().unwrap().lan_peers().unwrap().is_empty());
+    phone.pair_scanned(&qr.text).unwrap();
+    assert!(matches!(phone_vault.get(), Err(VaultError::Missing)));
+    let reply: Reply = transport::request(
+        &phone.identity,
+        &endpoint,
+        &host.identity.public.certificate,
+        true,
+        &AuthenticatedRequest::CredentialHandoff {
+            session: invite.session,
+            token: invite.token,
+            id: phone.identity.public.id.clone(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(reply, Reply::Failure { .. }));
+    host.stop();
+    phone.stop();
+}
+
+#[test]
+fn a_device_uuid_keeps_its_original_keys_and_checkpoint() {
+    let host = service();
+    let phone = service();
+    let other = service();
+    trust(&host, &phone);
+    let mut store = host.store.lock().unwrap();
+    let id = &phone.identity.public.id;
+    store.lan_ack(id, 7).unwrap();
+    let mut mismatched = peer(&other.identity.public, None);
+    mismatched.id = id.clone();
+    assert!(store.lan_trust(&mismatched).is_err());
+    store.lan_revoke(id).unwrap();
+    assert!(store.lan_trust(&mismatched).is_err());
+    assert!(store.lan_peer(id).unwrap().unwrap().revoked);
+    store
+        .lan_trust(&peer(&phone.identity.public, None))
+        .unwrap();
+    let original = store.lan_peer(id).unwrap().unwrap();
+    assert!(!original.revoked);
+    assert_eq!(original.certificate, phone.identity.public.certificate);
+    assert_eq!(original.signing_key, phone.identity.public.signing_key);
+    assert_eq!(original.acknowledged_seq, 7);
+    drop(store);
+    host.stop();
+    phone.stop();
+    other.stop();
+}
+
+#[test]
+fn invalid_exchange_cursor_leaves_peer_checkpoint_unmodified() {
+    let host = service();
+    let phone = service();
+    trust(&host, &phone);
+    phone.capture().unwrap();
+    let events = phone.store.lock().unwrap().lan_export(0).unwrap();
+    assert!(!events.is_empty());
+    let endpoint = format!("127.0.0.1:{}", host.port);
+    let request = AuthenticatedRequest::Exchange {
+        schema: companion_core::storage::SCHEMA_VERSION,
+        id: phone.identity.public.id.clone(),
+        cursor: i64::MAX,
+        events,
+    };
+    let reply: Reply = transport::request(
+        &phone.identity,
+        &endpoint,
+        &host.identity.public.certificate,
+        true,
+        &request,
+    )
+    .unwrap();
+    assert!(matches!(reply, Reply::Failure { .. }));
+    assert_eq!(
+        host.store
+            .lock()
+            .unwrap()
+            .lan_cursor(&phone.identity.public.id)
+            .unwrap(),
+        0
+    );
+    host.stop();
+    phone.stop();
+}
+
+#[test]
+fn lan_address_filter_checks_normalized_dual_stack_addresses() {
+    for address in [
+        "192.168.0.2:443",
+        "169.254.9.3:443",
+        "[fd21::a]:443",
+        "[fe80::a]:443",
+        "[fe80::a%2]:443",
+        "[::ffff:192.168.0.2]:443",
+    ] {
+        assert!(transport::address(address).is_ok(), "{address}");
+    }
+    for address in [
+        "100.64.1.2:443",
+        "8.8.8.8:443",
+        "[::ffff:8.8.8.8]:443",
+        "[fd21::a%2]:443",
+        "[2001:db8::a]:443",
+        "[ff02::1]:443",
+    ] {
+        assert!(transport::address(address).is_err(), "{address}");
+    }
+}
+
+#[test]
+fn real_pairing_and_mtls_share_the_ipv6_listener() {
+    if TcpListener::bind(("::1", 0)).is_err() {
+        eprintln!("IPv6 loopback unavailable on this runner");
+        return;
+    }
+    let host = service();
+    let phone = service();
+    let endpoint = format!("[::1]:{}", host.port);
+    let qr = host.make_invite(vec![endpoint], true, false).unwrap();
+    phone.pair_scanned(&qr.text).unwrap();
+    assert!(
+        phone
+            .store
+            .lock()
+            .unwrap()
+            .lan_peer(&host.identity.public.id)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        host.store
+            .lock()
+            .unwrap()
+            .lan_peer(&phone.identity.public.id)
+            .unwrap()
+            .is_some()
+    );
+    host.stop();
+    phone.stop();
+}
+
+#[test]
+fn a_conflicting_scanned_host_is_not_recorded_as_trusted() {
+    let phone = service();
+    let original = service();
+    let other = service();
+    let authority = original
+        .store
+        .lock()
+        .unwrap()
+        .local_host_authority()
+        .unwrap();
+    let conflicting = other.store.lock().unwrap().local_host_authority().unwrap();
+    let mut store = phone.store.lock().unwrap();
+    store
+        .bind_scanned_host(&peer(&original.identity.public, None), &authority)
+        .unwrap();
+    assert!(matches!(
+        store.bind_scanned_host(&peer(&other.identity.public, None), &conflicting),
+        Err(companion_core::Error::Conflict),
+    ));
+    assert!(store.lan_peer(&other.identity.public.id).unwrap().is_none());
+    drop(store);
+    phone.stop();
+    original.stop();
+    other.stop();
 }

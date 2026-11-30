@@ -4,7 +4,7 @@ import {CloudVideoPanel,runVideoQuestion,videoErrorText,type VideoQuestion} from
 import {canSendClip,videoDuration,type VideoMode} from './video-media';
 import {PetSettingsCard} from './desktop-pet/PetSettingsCard';
 import {notifyShare} from './notifications';
-import {StrictMode,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {Component,StrictMode,type ReactNode,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {Bootstrap,ChatEvent,ChatFailure,ChatMessage,ChatSettings,Diagnostics,CompanionSnapshot} from '@deepseek/contracts';
 import {failure,native,nativeAvailable,rememberDeviceClock,runtimeMode} from './native';
@@ -121,9 +121,29 @@ function SettingsPanel({boot,onRefresh,onError,voice,font,appearance,initialSect
 }
 function StoragePanel({personaId,onError,onRefresh,onSource}:{personaId:string;onError:(e:ChatFailure|null)=>void;onRefresh:()=>Promise<void>;onSource:(id:string)=>void}){
  const [diag,setDiag]=useState<Diagnostics>();
+ const [backup,setBackup]=useState('');
+ const [backupState,setBackupState]=useState<'idle'|'saving'|'failed'>('idle');
  const refresh=useCallback(async()=>{if(!nativeAvailable)return;try{setDiag(await native.diagnostics());}catch(e){onError(failure(e));}},[onError]);
  useEffect(()=>{void refresh();},[refresh]);
- return <div className="settings-content"><PageHeader title="记忆与本地数据" icon="memory" art="thinking" scene="scene-settings" description="每个人格的记忆独立保存，配对后使用同一身份同步。"/><MemoryPanel personaId={personaId} onError={onError} onRefresh={onRefresh} onSource={onSource}/><section className="settings-card"><div className="card-heading"><h2>数据库诊断</h2><button disabled={!nativeAvailable} onClick={()=>void refresh()}>刷新</button></div>{diag?<dl><dt>SQLite / 迁移版本</dt><dd>{diag.sqlite_version} / {diag.schema_version}</dd><dt>完整性</dt><dd>{diag.integrity}</dd><dt>整个本地档案：消息 / 记忆 / 事件</dt><dd>{diag.message_count} / {diag.memory_count} / {diag.event_count}</dd></dl>:<p>请通过原生客户端读取本地数据库。</p>}</section></div>;
+ async function saveBackup(){
+  setBackupState('saving');
+  setBackup('');
+  try{
+   setBackup(await invoke<string>('backup_local_database'));
+   setBackupState('idle');
+  }catch{
+   setBackupState('failed');
+  }
+ }
+ return <div className="settings-content"><PageHeader title="记忆与本地数据" icon="memory" art="thinking" scene="scene-settings" description="每个人格的记忆独立保存，配对后使用同一身份同步。"/><MemoryPanel personaId={personaId} onError={onError} onRefresh={onRefresh} onSource={onSource}/>
+  <section className="settings-card">
+   <div className="card-heading"><h2>数据库诊断</h2><button disabled={!nativeAvailable} onClick={()=>void refresh()}>刷新</button></div>
+   {diag?<dl><dt>SQLite / 迁移版本</dt><dd>{diag.sqlite_version} / {diag.schema_version}</dd><dt>完整性</dt><dd>{diag.integrity}</dd><dt>整个本地档案：消息 / 记忆 / 事件</dt><dd>{diag.message_count} / {diag.memory_count} / {diag.event_count}</dd></dl>:<p>请通过原生客户端读取本地数据库。</p>}
+   <button disabled={runtimeMode!=='native'||backupState==='saving'} onClick={()=>void saveBackup()}>{backupState==='saving'?'正在备份…':'创建本机数据库备份'}</button>
+   {backup&&<p className="field-help" role="status" style={{overflowWrap:'anywhere'}}>备份已写入 {backup}</p>}
+   {backupState==='failed'&&<p className="inline-error" role="alert">备份未完成。请检查本机磁盘空间和目录权限。</p>}
+  </section>
+ </div>;
 }
 function App(){
  const [boot,setBoot]=useState<Bootstrap|null>(null);
@@ -502,5 +522,19 @@ function App(){
   <MobileNav page={page} onSelect={destination=>{if(destination==='more'){setDrawer(v=>!v);return;}navigate(destination);}}/>
  </div>;
 }
+class AppErrorBoundary extends Component<{children:ReactNode},{failed:boolean}> {
+ state={failed:false};
+ static getDerivedStateFromError(){return {failed:true};}
+ render(){
+  if(this.state.failed){
+   return <main className="settings-content"><section className="settings-card" role="alert">
+    <h1>聊天界面暂时无法显示</h1>
+    <p>重新载入界面后可以继续使用已保存的聊天。</p>
+    <button onClick={()=>window.location.reload()}>重新载入</button>
+   </section></main>;
+  }
+  return this.props.children;
+ }
+}
 installButtonMotion();
-createRoot(document.getElementById('root')!).render(<StrictMode><App/></StrictMode>);
+createRoot(document.getElementById('root')!,{onCaughtError:()=>{}}).render(<StrictMode><AppErrorBoundary><App/></AppErrorBoundary></StrictMode>);

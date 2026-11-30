@@ -12,7 +12,8 @@ sys.path.insert(0, 'scripts')
 from version import check
 from android_signing import EXPECTED_CERT
 
-version = check()['version']
+policy = check()
+version = policy['version']
 tag = 'v' + version
 commit = os.environ.get('RELEASE_SOURCE_SHA') or subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
 assert re.fullmatch('[0-9a-f]{40}', commit)
@@ -56,9 +57,24 @@ if stable:
     upgrade = json.loads(Path('release-files/ANDROID-UPGRADE.json').read_text())
     assert upgrade['source_commit'] == commit and upgrade['apk_sha256'] == android['sha256']
     assert upgrade['signer_certificate_sha256'] == EXPECTED_CERT
-    assert upgrade['original_version'] == '0.0.1' and upgrade['upgrade_installed'] and upgrade['webview_chat_visible']
+    history = json.loads(Path('VERSION_HISTORY.json').read_text(encoding='utf-8'))['releases']
+    prior = next((record['version'] for record in reversed(history)
+                  if record.get('distribution') == 'upgrade'
+                  and record['androidVersionCode'] < policy['androidVersionCode']), '0.0.1')
+    assert upgrade['original_version'] == prior and upgrade['upgrade_installed'] and upgrade['webview_chat_visible']
+    if tuple(map(int, version.split('.'))) >= (0, 1, 4):
+        assert upgrade['saved_profile_chat_memory_diary_verified']
+        windows = json.loads(Path('release-files/WINDOWS-UPGRADE.json').read_text(encoding='utf-8-sig'))
+        assert windows['source_commit'] == commit and windows['windows_sha256'] == build['builds']['windows']['sha256']
+        assert windows['prior_version'] == prior and windows['version'] == version
+        assert windows['upgrade_installed'] and windows['launched_after_upgrade']
+        assert windows['unicode_install_directory'] and windows['saved_profile_chat_memory_diary_verified']
 notes = Path(f'docs/RELEASE_{version}.md')
-title = 'DeepSeek娘 v0.1.2 · 记忆与人格成长更新' if stable and version == '0.1.2' else (f'DeepSeek娘 {tag}' if stable else f'{version}测试版')
+titles = {
+    '0.1.2': 'DeepSeek娘 v0.1.2 · 记忆与人格成长更新',
+    '0.1.4': 'DeepSeek娘 v0.1.4 · 安全与系统稳定性专项更新',
+}
+title = titles.get(version, f'DeepSeek娘 {tag}') if stable else f'{version}测试版'
 # Keep the actual ID returned by our create operation for safe failed-draft cleanup.
 draft = api(f'repos/{repo}/releases', 'POST', {'tag_name': tag, 'target_commitish': commit,
     'name': title, 'body': notes.read_text(encoding='utf-8'), 'draft': True, 'prerelease': not stable})

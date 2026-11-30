@@ -204,7 +204,7 @@ impl ChatService {
                 })
             })
             .await;
-        let elapsed = started.elapsed().as_millis().min(60000) as i64;
+        let elapsed = started.elapsed().as_millis().min(i64::MAX as u128) as i64;
         let output = self
             .store
             .lock()
@@ -212,8 +212,8 @@ impl ChatService {
             .and_then(|mut s| {
                 s.finish_proactive_metered(
                     &job,
-                    now + elapsed,
-                    tick + elapsed,
+                    now.saturating_add(elapsed),
+                    tick.saturating_add(elapsed),
                     &result.content,
                     &result.meter,
                     result.error.as_ref().map(|e| e.code.as_str()),

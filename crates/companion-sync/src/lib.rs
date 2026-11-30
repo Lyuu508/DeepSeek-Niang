@@ -16,7 +16,7 @@ use identity::{Identity, PublicIdentity, fingerprint, hex, random, unhex, verify
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    net::{TcpListener, TcpStream},
+    net::{SocketAddr, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -64,6 +64,8 @@ pub enum Error {
     Core(#[from] companion_core::Error),
 }
 pub type Result<T> = std::result::Result<T, Error>;
+const QUICK_VERSION: u32 = 4;
+const MAX_PAIR_FRAME: usize = 16 * 1024;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Invitation {
@@ -75,6 +77,8 @@ pub struct Invitation {
     pub addresses: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quick: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub credentials: bool,
 }
 #[derive(Serialize)]
 pub struct PairCode {
@@ -85,6 +89,8 @@ pub struct PairCode {
 struct PairWindow {
     api_key: Option<Secret>,
     api_key_unavailable: bool,
+    key_handoff_used: bool,
+    share_credentials: bool,
     providers: Option<Vec<PairProvider>>,
     authority: Option<HostAuthority>,
     session: String,
@@ -146,7 +152,20 @@ pub struct Status {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
-enum Request {
+enum PairRequest {
+    Pair {
+        session: String,
+        token: String,
+        identity: PublicIdentity,
+        signature: String,
+        tls_signature: String,
+        confirm: bool,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum AuthenticatedRequest {
     ProvidersHandoff {
         session: String,
         token: String,
@@ -157,14 +176,6 @@ enum Request {
         token: String,
         id: String,
     },
-    Pair {
-        session: String,
-        token: String,
-        identity: PublicIdentity,
-        signature: String,
-        tls_signature: String,
-        confirm: bool,
-    },
     Exchange {
         #[serde(default = "legacy_schema")]
         schema: u32,
@@ -173,6 +184,16 @@ enum Request {
         events: Vec<Change>,
     },
 }
+impl AuthenticatedRequest {
+    fn device_id(&self) -> &str {
+        match self {
+            Self::ProvidersHandoff { id, .. }
+            | Self::CredentialHandoff { id, .. }
+            | Self::Exchange { id, .. } => id,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 enum Reply {
@@ -237,7 +258,7 @@ fn local_endpoints(port: u16) -> Vec<String> {
         .filter(|interface| interface.is_oper_up())
         .map(|interface| interface.ip())
         .filter(|ip| transport::private(*ip))
-        .map(|ip| format!("{ip}:{port}"))
+        .map(|ip| SocketAddr::new(ip, port).to_string())
         .collect::<Vec<_>>();
     addresses.sort();
     addresses.dedup();
@@ -284,7 +305,7 @@ impl SyncService {
             return Err(Error::Vault);
         }
         let identity = Identity::load(&id, name, vault.as_ref())?;
-        let listener = TcpListener::bind(("0.0.0.0", 0)).map_err(|_| Error::Offline)?;
+        let listener = transport::bind()?;
         listener.set_nonblocking(true).map_err(|_| Error::Offline)?;
         let port = listener.local_addr().map_err(|_| Error::Offline)?.port();
         let service = Arc::new(Self {
@@ -321,9 +342,7 @@ impl SyncService {
                 }
                 match listener.accept() {
                     Ok((stream, address)) => {
-                        if !(transport::private(address.ip())
-                            || cfg!(test) && address.ip().is_loopback())
-                            || active.load(Ordering::Acquire) >= 8
+                        if !transport::allowed(address.ip()) || active.load(Ordering::Acquire) >= 8
                         {
                             continue;
                         }
@@ -460,16 +479,20 @@ impl SyncService {
         })
     }
     pub fn invite(&self) -> Result<PairCode> {
-        self.make_invite(Vec::new(), false)
+        self.make_invite(Vec::new(), false, false)
     }
     /// The desktop user explicitly authorizes one scanner for two minutes by
     /// opening this QR. The phone consents by scanning it. Both private-key
     /// proofs, token validation and TLS pinning remain mandatory.
-    pub fn invite_quick(&self) -> Result<PairCode> {
-        let addresses = local_endpoints(self.port);
-        self.make_invite(addresses, true)
+    pub fn invite_quick(&self, share_credentials: bool) -> Result<PairCode> {
+        self.make_invite(local_endpoints(self.port), true, share_credentials)
     }
-    fn make_invite(&self, mut addresses: Vec<String>, quick: bool) -> Result<PairCode> {
+    fn make_invite(
+        &self,
+        mut addresses: Vec<String>,
+        quick: bool,
+        share_credentials: bool,
+    ) -> Result<PairCode> {
         addresses.sort();
         addresses.dedup();
         addresses.truncate(8);
@@ -477,12 +500,13 @@ impl SyncService {
             return Err(Error::Address);
         }
         let invite = Invitation {
-            version: if quick { 3 } else { 2 },
+            version: if quick { QUICK_VERSION } else { 2 },
             session: uuid::Uuid::new_v4().to_string(),
             identity: self.identity.public.clone(),
             token: random()?,
             addresses,
             quick,
+            credentials: share_credentials,
         };
         let text = serde_json::to_string(&invite).map_err(|_| Error::Invalid)?;
         let code = qrcode::QrCode::new(text.as_bytes()).map_err(|_| Error::Invalid)?;
@@ -498,13 +522,13 @@ impl SyncService {
             }
         }
         svg.push_str("\"/></svg>");
-        let snapshot = if quick {
+        let snapshot = if share_credentials {
             self.api_key_snapshot()
         } else {
             Ok(None)
         };
         let api_key_unavailable = snapshot.is_err();
-        let providers = if quick {
+        let providers = if share_credentials {
             self.provider_snapshot().ok()
         } else {
             None
@@ -512,6 +536,8 @@ impl SyncService {
         *self.window.lock().map_err(|_| Error::Storage)? = Some(PairWindow {
             api_key: snapshot.unwrap_or(None),
             api_key_unavailable,
+            key_handoff_used: false,
+            share_credentials,
             providers,
             authority: if quick {
                 Some(
@@ -575,7 +601,7 @@ impl SyncService {
             endpoint,
             &invite.identity.certificate,
             false,
-            &Request::Pair {
+            &PairRequest::Pair {
                 session: invite.session.clone(),
                 token: invite.token.clone(),
                 identity: self.identity.public.clone(),
@@ -604,8 +630,10 @@ impl SyncService {
         }
         let invite: Invitation = serde_json::from_str(text).map_err(|_| Error::Invalid)?;
         invite.identity.validate()?;
-        if ![2, 3].contains(&invite.version)
-            || !invite.quick
+        if invite.version != QUICK_VERSION {
+            return Err(Error::Version);
+        }
+        if !invite.quick
             || invite.identity.id == self.identity.public.id
             || unhex(&invite.token)?.len() != 32
             || invite.addresses.is_empty()
@@ -625,7 +653,7 @@ impl SyncService {
             &invite.identity.certificate,
             true,
         )?;
-        let request = Request::Pair {
+        let request = PairRequest::Pair {
             session: invite.session.clone(),
             token: invite.token.clone(),
             identity: self.identity.public.clone(),
@@ -687,14 +715,19 @@ impl SyncService {
                         return Err(Error::Authentication);
                     }
                     let mut store = self.store.lock().map_err(|_| Error::Storage)?;
-                    store.lan_trust(&peer(&identity, Some(endpoint.clone())))?;
-                    store.bind_paired_host(&authority)?;
+                    store
+                        .bind_scanned_host(&peer(&identity, Some(endpoint.clone())), &authority)?;
                     drop(store);
                     self.set_progress(&identity.id, "syncing", None, 0);
                     // Copy only during this explicit scan, over a second mTLS
                     // connection. Do not wait for a potentially long backfill.
-                    let credential_result = self.receive_api_configuration(&invite, endpoint);
-                    self.receive_pair_providers(&invite, endpoint);
+                    let credential_result = if invite.credentials {
+                        let result = self.receive_api_configuration(&invite, endpoint);
+                        self.receive_pair_providers(&invite, endpoint);
+                        result
+                    } else {
+                        Ok(())
+                    };
                     let paired = peer(&identity, Some(endpoint.clone()));
                     if let Err(error) = self.exchange(&paired, endpoint) {
                         self.set_progress(
@@ -733,10 +766,18 @@ impl SyncService {
         Ok(())
     }
     pub fn revoke(&self, id: &str) -> Result<()> {
+        let mut window = self.window.lock().map_err(|_| Error::Storage)?;
         self.store
             .lock()
             .map_err(|_| Error::Storage)?
             .lan_revoke(id)?;
+        if window
+            .as_ref()
+            .and_then(|w| w.pending.as_ref())
+            .is_some_and(|p| p.id == id)
+        {
+            *window = None;
+        }
         self.set_progress(id, "revoked", None, 0);
         Ok(())
     }
@@ -772,214 +813,169 @@ impl SyncService {
         }
         Err(Error::Limit)
     }
-    fn import(&self, id: &str, events: &[Change]) -> Result<usize> {
-        if !self.enabled.load(Ordering::Acquire) {
-            return Err(Error::Authentication);
-        }
-        self.capture()?;
-        let mut store = self.store.lock().map_err(|_| Error::Storage)?;
-        let p = store
-            .lan_peers()?
-            .into_iter()
-            .find(|p| p.id == id && !p.revoked)
-            .ok_or(Error::Authentication)?;
+    fn import(store: &mut Store, p: &Peer, events: &[Change]) -> Result<usize> {
         for e in events {
-            if e.origin != id {
+            if e.origin != p.id {
                 return Err(Error::Authentication);
             }
             verify(&p.signing_key, &e.signing_bytes()?, &e.signature)?;
         }
-        Ok(store.lan_import(id, events)?)
+        Ok(store.lan_import(&p.id, events)?)
     }
-    fn incoming(&self, stream: TcpStream) -> Result<()> {
-        // Windows accepted sockets inherit the nonblocking listener's mode.
-        // This worker uses blocking rustls I/O with bounded read/write timeouts;
-        // leaving that mode inherited makes a delayed ClientHello fail Offline.
-        stream.set_nonblocking(false).map_err(|_| Error::Offline)?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(8)))
-            .map_err(|_| Error::Offline)?;
-        stream
-            .set_write_timeout(Some(Duration::from_secs(8)))
-            .map_err(|_| Error::Offline)?;
-        let certs = self
-            .store
-            .lock()
-            .map_err(|_| Error::Storage)?
-            .lan_peers()?
-            .into_iter()
-            .filter(|p| !p.revoked)
-            .map(|p| p.certificate)
-            .collect::<Vec<_>>();
-        let connection =
-            rustls::ServerConnection::new(transport::server_config(&self.identity, &certs)?)
-                .map_err(|_| Error::Crypto)?;
-        let mut tls = rustls::StreamOwned::new(connection, stream);
-        let request: Request = transport::read(&mut tls)?;
-        let client = tls
-            .conn
-            .peer_certificates()
-            .and_then(|c| c.first())
-            .map(|c| hex(c.as_ref()));
-        let authenticated_source = if let Request::Exchange { id, .. } = &request {
-            self.store
-                .lock()
-                .map_err(|_| Error::Storage)?
-                .lan_peers()?
-                .into_iter()
-                .find(|peer| {
-                    peer.id == *id
-                        && !peer.revoked
-                        && client.as_deref() == Some(peer.certificate.as_str())
-                })
-                .map(|peer| peer.id)
-        } else {
-            None
-        };
-        let reply = match self.handle(request, client) {
-            Ok(reply) => reply,
-            Err(error) => {
-                if let Some(id) = authenticated_source {
-                    self.set_progress(&id, "failed", Some(error.code().into()), 0);
-                }
-                Reply::Failure {
-                    code: error.code().into(),
-                }
-            }
-        };
-        transport::write(&mut tls, &reply)
-    }
-    fn handle(&self, request: Request, client: Option<String>) -> Result<Reply> {
+    fn authorize(&self, store: &Store, id: &str, certificate: &str) -> Result<Peer> {
         if !self.enabled.load(Ordering::Acquire) {
             return Err(Error::Authentication);
         }
-        match request {
-            Request::CredentialHandoff { session, token, id } => {
-                self.credential_handoff(&session, &token, &id, client.as_deref(), false)
-            }
-            Request::ProvidersHandoff { session, token, id } => {
-                self.credential_handoff(&session, &token, &id, client.as_deref(), true)
-            }
-            Request::Pair {
-                session,
-                token,
-                identity,
-                signature,
-                tls_signature,
-                confirm,
-            } => {
-                identity.validate()?;
-                let mut lock = self.window.lock().map_err(|_| Error::Storage)?;
-                let w = lock.as_mut().ok_or(Error::Pair)?;
-                if Instant::now() >= w.expires || w.attempts >= 5 {
-                    return Err(Error::Pair);
-                }
-                // Constant-time token comparison, and proof bound to the pinned server certificate.
-                let matched = unhex(&token).and_then(|t| {
-                    use sha2::Digest;
-                    let expected = &w.token_hash;
-                    let t = sha2::Sha256::digest(&t);
-                    {
-                        use subtle::ConstantTimeEq;
-                        if bool::from(t.ct_eq(expected)) {
-                            Ok(())
-                        } else {
-                            Err(Error::Pair)
-                        }
-                    }
-                });
-                let proof = pair_bytes(
-                    &session,
-                    &token,
-                    &identity,
-                    &self.identity.public.certificate,
-                    confirm,
-                )?;
-                if session != w.session
-                    || matched.is_err()
-                    || identity::verify_tls(&identity.certificate, &proof, &tls_signature).is_err()
-                    || verify(
-                        &identity.signing_key,
-                        &pair_bytes(
-                            &session,
-                            &token,
-                            &identity,
-                            &self.identity.public.certificate,
-                            confirm,
-                        )?,
-                        &signature,
-                    )
-                    .is_err()
-                {
-                    w.attempts += 1;
-                    return Err(Error::Pair);
-                }
-                if w.pending.as_ref().is_some_and(|p| p != &identity) {
-                    return Err(Error::Pair);
-                }
-                w.pending = Some(identity.clone());
-                if !confirm || !w.approved {
-                    return Ok(Reply::Waiting);
-                }
-                if !w.committed {
-                    self.store
-                        .lock()
-                        .map_err(|_| Error::Storage)?
-                        .lan_trust(&peer(&identity, None))?;
-                    w.committed = true;
-                } else if !self
-                    .store
-                    .lock()
-                    .map_err(|_| Error::Storage)?
-                    .lan_peers()?
-                    .iter()
-                    .any(|p| p.id == identity.id && !p.revoked)
-                {
-                    // A consumed code can retry a lost reply for the same peer,
-                    // but it must never undo an explicit subsequent revocation.
-                    return Err(Error::Authentication);
-                }
-                Ok(Reply::Paired {
-                    identity: self.identity.public.clone(),
-                    authority: w.authority.clone(),
-                })
-            }
-            Request::Exchange {
-                id,
-                cursor,
-                events,
-                schema,
-            } => {
-                if schema != companion_core::storage::SCHEMA_VERSION {
-                    return Err(Error::Version);
-                }
-                let p = self
+        store
+            .lan_peer(id)?
+            .filter(|p| !p.revoked && p.certificate == certificate)
+            .ok_or(Error::Authentication)
+    }
+    fn incoming(&self, stream: TcpStream) -> Result<()> {
+        let stream = transport::TimedStream::new(stream)?;
+        let (mut tls, pairing) = transport::accept(
+            stream,
+            &self.identity,
+            || {
+                let window = self.window.lock().map_err(|_| Error::Storage)?;
+                Ok(window
+                    .as_ref()
+                    .is_some_and(|w| !w.committed && w.expires > Instant::now() && w.attempts < 5))
+            },
+            || {
+                Ok(self
                     .store
                     .lock()
                     .map_err(|_| Error::Storage)?
                     .lan_peers()?
                     .into_iter()
-                    .find(|p| p.id == id && !p.revoked)
-                    .ok_or(Error::Authentication)?;
-                if client.as_deref() != Some(p.certificate.as_str()) || cursor < 0 {
-                    return Err(Error::Authentication);
-                }
+                    .filter(|p| !p.revoked)
+                    .map(|p| p.certificate)
+                    .collect())
+            },
+        )?;
+        let reply = if pairing {
+            let request = transport::read_bounded(&mut tls, MAX_PAIR_FRAME)?;
+            self.handle_pair(request)
+        } else {
+            // Finish and authenticate the transport before reading a sync frame.
+            tls.conn
+                .complete_io(&mut tls.sock)
+                .map_err(transport::io_error)?;
+            let certificate = tls
+                .conn
+                .peer_certificates()
+                .and_then(|chain| chain.first())
+                .map(|leaf| hex(leaf.as_ref()))
+                .ok_or(Error::Authentication)?;
+            let request: AuthenticatedRequest = transport::read(&mut tls)?;
+            let id = request.device_id().to_owned();
+            {
+                let store = self.store.lock().map_err(|_| Error::Storage)?;
+                self.authorize(&store, &id, &certificate)?;
+            }
+            let reply = self.handle_authenticated(request, &certificate);
+            // Blocking reads use one request per connection. A peer revoked
+            // while work was in flight is checked again before data is written.
+            {
+                let store = self.store.lock().map_err(|_| Error::Storage)?;
+                self.authorize(&store, &id, &certificate)?;
+            }
+            if let Err(error) = &reply {
+                self.set_progress(&id, "failed", Some(error.code().into()), 0);
+            }
+            reply
+        }
+        .unwrap_or_else(|error| Reply::Failure {
+            code: error.code().into(),
+        });
+        tls.sock.start_reply();
+        transport::write(&mut tls, &reply)
+    }
+    fn handle_pair(&self, request: PairRequest) -> Result<Reply> {
+        if !self.enabled.load(Ordering::Acquire) {
+            return Err(Error::Authentication);
+        }
+        let PairRequest::Pair {
+            session,
+            token,
+            identity,
+            signature,
+            tls_signature,
+            confirm,
+        } = request;
+        let mut lock = self.window.lock().map_err(|_| Error::Storage)?;
+        let w = lock.as_mut().ok_or(Error::Pair)?;
+        if w.committed || Instant::now() >= w.expires || w.attempts >= 5 {
+            return Err(Error::Pair);
+        }
+        let matched = unhex(&token).is_ok_and(|token| {
+            use sha2::Digest;
+            use subtle::ConstantTimeEq;
+            token.len() == 32 && bool::from(sha2::Sha256::digest(&token).ct_eq(&w.token_hash))
+        });
+        let proof = pair_bytes(
+            &session,
+            &token,
+            &identity,
+            &self.identity.public.certificate,
+            confirm,
+        )?;
+        if session != w.session
+            || !matched
+            || identity.validate().is_err()
+            || identity::verify_tls(&identity.certificate, &proof, &tls_signature).is_err()
+            || verify(&identity.signing_key, &proof, &signature).is_err()
+            || w.pending.as_ref().is_some_and(|p| p != &identity)
+        {
+            w.attempts += 1;
+            return Err(Error::Pair);
+        }
+        w.pending = Some(identity.clone());
+        if !confirm || !w.approved {
+            return Ok(Reply::Waiting);
+        }
+        self.store
+            .lock()
+            .map_err(|_| Error::Storage)?
+            .lan_trust(&peer(&identity, None))?;
+        w.committed = true;
+        Ok(Reply::Paired {
+            identity: self.identity.public.clone(),
+            authority: w.authority.clone(),
+        })
+    }
+    fn handle_authenticated(
+        &self,
+        request: AuthenticatedRequest,
+        certificate: &str,
+    ) -> Result<Reply> {
+        match request {
+            AuthenticatedRequest::CredentialHandoff { session, token, id } => {
+                self.credential_handoff(&session, &token, &id, certificate, false)
+            }
+            AuthenticatedRequest::ProvidersHandoff { session, token, id } => {
+                self.credential_handoff(&session, &token, &id, certificate, true)
+            }
+            AuthenticatedRequest::Exchange {
+                id,
+                cursor,
+                events,
+                schema,
+            } => {
                 self.capture()?;
-                self.set_progress(&id, "authenticating", None, 0);
-                let count = self.import(&id, &events)?;
                 let mut store = self.store.lock().map_err(|_| Error::Storage)?;
-                // Revocation is checked again while holding the same lock used for ACK/export.
-                if !store.lan_peers()?.iter().any(|p| p.id == id && !p.revoked) {
-                    return Err(Error::Authentication);
-                }
-                if !self.enabled.load(Ordering::Acquire) {
-                    return Err(Error::Authentication);
+                let peer = self.authorize(&store, &id, certificate)?;
+                if schema != companion_core::storage::SCHEMA_VERSION {
+                    return Err(Error::Version);
                 }
                 let latest = store.lan_cursor(&self.identity.public.id)?;
-                if cursor > latest {
+                if !(0..=latest).contains(&cursor) {
                     return Err(Error::Invalid);
                 }
+                self.set_progress(&id, "authenticating", None, 0);
                 let outgoing = store.lan_export(cursor)?;
+                let count = Self::import(&mut store, &peer, &events)?;
                 let ack = store.lan_cursor(&id)?;
                 if outgoing.is_empty() && events.is_empty() {
                     store.lan_success(&id, cursor)?;
@@ -1036,7 +1032,7 @@ impl SyncService {
                 &address,
                 &invite.identity.certificate,
                 false,
-                &Request::Pair {
+                &PairRequest::Pair {
                     session: invite.session,
                     token: invite.token,
                     identity: self.identity.public.clone(),
@@ -1121,11 +1117,7 @@ impl SyncService {
             self.capture()?;
             let (cursor, events) = {
                 let s = self.store.lock().map_err(|_| Error::Storage)?;
-                let p = s
-                    .lan_peers()?
-                    .into_iter()
-                    .find(|v| v.id == p.id && !v.revoked)
-                    .ok_or(Error::Authentication)?;
+                let p = self.authorize(&s, &p.id, &p.certificate)?;
                 (s.lan_cursor(&p.id)?, s.lan_export(p.acknowledged_seq)?)
             };
             let empty = events.is_empty();
@@ -1135,7 +1127,7 @@ impl SyncService {
                 address,
                 &p.certificate,
                 true,
-                &Request::Exchange {
+                &AuthenticatedRequest::Exchange {
                     schema: companion_core::storage::SCHEMA_VERSION,
                     id: self.identity.public.id.clone(),
                     cursor,
@@ -1148,23 +1140,23 @@ impl SyncService {
                     events,
                     authority,
                 } => {
+                    let received = events.len();
+                    let mut s = self.store.lock().map_err(|_| Error::Storage)?;
+                    let current = self.authorize(&s, &p.id, &p.certificate)?;
+                    if ack > s.lan_cursor(&self.identity.public.id)?
+                        || ack < current.acknowledged_seq
+                    {
+                        return Err(Error::Invalid);
+                    }
                     if self.android_phone.load(Ordering::Acquire)
                         && let Some(authority) = authority
                     {
                         if authority.device_id != p.id {
                             return Err(Error::Authentication);
                         }
-                        self.store
-                            .lock()
-                            .map_err(|_| Error::Storage)?
-                            .bind_paired_host(&authority)?;
+                        s.bind_paired_host(&authority)?;
                     }
-                    let received = events.len();
-                    self.import(&p.id, &events)?;
-                    let mut s = self.store.lock().map_err(|_| Error::Storage)?;
-                    if ack > s.lan_cursor(&self.identity.public.id)? || ack < p.acknowledged_seq {
-                        return Err(Error::Invalid);
-                    }
+                    Self::import(&mut s, &current, &events)?;
                     s.lan_address(&p.id, address)?;
                     // ACK only updates retention metadata. Success requires both directions empty and committed.
                     s.lan_ack(&p.id, ack)?;

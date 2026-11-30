@@ -663,6 +663,7 @@ pub fn run() {
             chat_gallery,
             sticker_catalog,
             update::update_check,
+            update::backup_local_database,
             update::update_download,
             update::update_install,
             video_cloud::qwen_status,

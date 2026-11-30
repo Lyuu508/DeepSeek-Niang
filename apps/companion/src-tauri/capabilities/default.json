@@ -47,6 +47,7 @@
     "allow-chat-gallery",
     "allow-sticker-catalog",
     "allow-update-check",
+    "allow-backup-local-database",
     "allow-update-download",
     "allow-update-install",
     "allow-qwen-status",

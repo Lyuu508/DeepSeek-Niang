@@ -137,55 +137,78 @@ impl Store {
         })
     }
     /// Only call after the host's pinned TLS reply and device identity were verified.
-    pub fn bind_paired_host(&mut self, host: &HostAuthority) -> Result<()> {
-        for id in [&host.device_id, &host.profile_id, &host.persona_id] {
-            Uuid::parse_str(id).map_err(|_| Error::Invalid("host UUID"))?;
-        }
-        if host.device_id == self.device_id
-            || !self
-                .lan_peers()?
-                .iter()
-                .any(|p| p.id == host.device_id && !p.revoked)
-        {
+    pub fn bind_scanned_host(
+        &mut self,
+        peer: &crate::replication::Peer,
+        host: &HostAuthority,
+    ) -> Result<()> {
+        if peer.id != host.device_id {
             return Err(Error::Untrusted);
         }
-        let previous: Option<(String, String, String)> = self
-            .conn
-            .query_row(
-                "SELECT host_device_id,profile_id,persona_id FROM lan_host_binding WHERE id=1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        if previous.is_some_and(|v| {
-            v != (
-                host.device_id.clone(),
-                host.profile_id.clone(),
-                host.persona_id.clone(),
-            )
-        }) {
-            return Err(Error::Conflict);
-        }
-        self.conn.execute(
-            "INSERT OR IGNORE INTO lan_host_binding VALUES(1,?1,?2,?3,?4)",
-            params![host.device_id, host.profile_id, host.persona_id, now_ms()],
-        )?;
-        self.reconcile_paired_persona()
-    }
-    pub(crate) fn reconcile_paired_persona(&mut self) -> Result<()> {
-        let host: Option<(String,String,String)> = self.conn.query_row("SELECT b.host_device_id,b.profile_id,b.persona_id FROM lan_host_binding b JOIN lan_peers p ON p.id=b.host_device_id AND p.revoked=0 WHERE b.id=1", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-        let Some((device, profile, persona)) = host else {
-            return Ok(());
-        };
-        // Wait for actual authenticated profile/persona/device rows, not QR metadata.
-        let ready: bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM personas p JOIN devices d ON d.id=?1 WHERE p.id=?2 AND p.profile_id=?3 AND p.is_builtin=1 AND d.profile_id=p.profile_id)",params![device,persona,profile],|r|r.get(0))?;
-        if !ready {
-            return Ok(());
-        }
         let tx = self.conn.transaction()?;
-        tx.execute("INSERT OR IGNORE INTO persona_links(alias_id,canonical_id,host_device_id,source_device_id,reason,created_at_ms) SELECT id,?1,?2,?3,'paired_builtin',?4 FROM personas WHERE profile_id=?5 AND is_builtin=1 AND id<>?1",params![persona,device,self.device_id,now_ms(),self.profile_id])?;
-        tx.execute("UPDATE persona_selection SET persona_id=?1 WHERE device_id=?2 AND persona_id IN (SELECT alias_id FROM persona_links WHERE canonical_id=?1)",params![persona,self.device_id])?;
+        crate::replication::pin_peer(&tx, &self.device_id, peer)?;
+        record_host(&tx, &self.device_id, host)?;
+        reconcile_paired_persona(&tx, &self.device_id, &self.profile_id)?;
         tx.commit()?;
         Ok(())
     }
+
+    /// Only call after the host's pinned TLS reply and device identity were verified.
+    pub fn bind_paired_host(&mut self, host: &HostAuthority) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        record_host(&tx, &self.device_id, host)?;
+        reconcile_paired_persona(&tx, &self.device_id, &self.profile_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn record_host(db: &rusqlite::Connection, device_id: &str, host: &HostAuthority) -> Result<()> {
+    for id in [&host.device_id, &host.profile_id, &host.persona_id] {
+        Uuid::parse_str(id).map_err(|_| Error::Invalid("host UUID"))?;
+    }
+    let trusted: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM lan_peers WHERE id=?1 AND revoked=0)",
+        [&host.device_id],
+        |r| r.get(0),
+    )?;
+    if host.device_id == device_id || !trusted {
+        return Err(Error::Untrusted);
+    }
+    let previous: Option<(String, String, String)> = db
+        .query_row(
+            "SELECT host_device_id,profile_id,persona_id FROM lan_host_binding WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    if previous.is_some_and(|(device, profile, persona)| {
+        device != host.device_id || profile != host.profile_id || persona != host.persona_id
+    }) {
+        return Err(Error::Conflict);
+    }
+    db.execute(
+        "INSERT OR IGNORE INTO lan_host_binding VALUES(1,?1,?2,?3,?4)",
+        params![host.device_id, host.profile_id, host.persona_id, now_ms()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn reconcile_paired_persona(
+    db: &rusqlite::Connection,
+    device_id: &str,
+    profile_id: &str,
+) -> Result<()> {
+    let host: Option<(String,String,String)> = db.query_row("SELECT b.host_device_id,b.profile_id,b.persona_id FROM lan_host_binding b JOIN lan_peers p ON p.id=b.host_device_id AND p.revoked=0 WHERE b.id=1", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+    let Some((device, profile, persona)) = host else {
+        return Ok(());
+    };
+    // Wait for actual authenticated profile/persona/device rows, not QR metadata.
+    let ready: bool=db.query_row("SELECT EXISTS(SELECT 1 FROM personas p JOIN devices d ON d.id=?1 WHERE p.id=?2 AND p.profile_id=?3 AND p.is_builtin=1 AND d.profile_id=p.profile_id)",params![device,persona,profile],|r|r.get(0))?;
+    if !ready {
+        return Ok(());
+    }
+    db.execute("INSERT OR IGNORE INTO persona_links(alias_id,canonical_id,host_device_id,source_device_id,reason,created_at_ms) SELECT id,?1,?2,?3,'paired_builtin',?4 FROM personas WHERE profile_id=?5 AND is_builtin=1 AND id<>?1",params![persona,device,device_id,now_ms(),profile_id])?;
+    db.execute("UPDATE persona_selection SET persona_id=?1 WHERE device_id=?2 AND persona_id IN (SELECT alias_id FROM persona_links WHERE canonical_id=?1)",params![persona,device_id])?;
+    Ok(())
 }

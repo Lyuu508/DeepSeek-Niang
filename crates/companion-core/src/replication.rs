@@ -263,6 +263,49 @@ pub struct Peer {
     pub last_success_ms: Option<i64>,
     pub acknowledged_seq: i64,
 }
+fn read_peer(row: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
+    Ok(Peer {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        certificate: row.get(2)?,
+        signing_key: row.get(3)?,
+        revoked: row.get(4)?,
+        address: row.get(5)?,
+        last_success_ms: row.get(6)?,
+        acknowledged_seq: row.get(7)?,
+    })
+}
+
+pub(crate) fn pin_peer(db: &Connection, device_id: &str, peer: &Peer) -> Result<()> {
+    Uuid::parse_str(&peer.id).map_err(|_| Error::Invalid("peer UUID"))?;
+    if peer.id == device_id || peer.name.is_empty() || peer.name.len() > 100 {
+        return Err(Error::Untrusted);
+    }
+    // Historical events and acknowledgements already belong to the keys
+    // for this UUID. A fresh QR can restore the same identity after revoke.
+    let changed = db.execute(
+        "INSERT INTO lan_peers(id,name,certificate,signing_key,address)
+             SELECT ?1,?2,?3,?4,?5 WHERE NOT EXISTS(
+                SELECT 1 FROM lan_peers WHERE id<>?1 AND (certificate=?3 OR signing_key=?4)
+             )
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name,
+                address=coalesce(excluded.address,lan_peers.address),revoked=0
+             WHERE lan_peers.certificate=excluded.certificate
+                AND lan_peers.signing_key=excluded.signing_key",
+        params![
+            peer.id,
+            peer.name,
+            peer.certificate,
+            peer.signing_key,
+            peer.address
+        ],
+    )?;
+    if changed != 1 {
+        return Err(Error::Untrusted);
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn lan_outbox_count(&self) -> Result<i64> {
         Ok(self.conn.query_row(
@@ -292,29 +335,23 @@ impl Store {
         )?)
     }
     pub fn lan_peers(&self) -> Result<Vec<Peer>> {
-        let mut s=self.conn.prepare("SELECT id,name,certificate,signing_key,revoked,address,last_success_ms,acknowledged_seq FROM lan_peers ORDER BY name,id")?;
-        Ok(s.query_map([], |r| {
-            Ok(Peer {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                certificate: r.get(2)?,
-                signing_key: r.get(3)?,
-                revoked: r.get(4)?,
-                address: r.get(5)?,
-                last_success_ms: r.get(6)?,
-                acknowledged_seq: r.get(7)?,
-            })
-        })?
-        .collect::<std::result::Result<_, _>>()?)
+        let mut s = self.conn.prepare(
+            "SELECT id,name,certificate,signing_key,revoked,address,last_success_ms,acknowledged_seq
+             FROM lan_peers ORDER BY name,id",
+        )?;
+        Ok(s.query_map([], read_peer)?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+    pub fn lan_peer(&self, id: &str) -> Result<Option<Peer>> {
+        Ok(self.conn.query_row(
+            "SELECT id,name,certificate,signing_key,revoked,address,last_success_ms,acknowledged_seq
+             FROM lan_peers WHERE id=?1",
+            [id],
+            read_peer,
+        ).optional()?)
     }
     pub fn lan_trust(&mut self, peer: &Peer) -> Result<()> {
-        Uuid::parse_str(&peer.id).map_err(|_| Error::Invalid("peer UUID"))?;
-        if peer.id == self.device_id || peer.name.is_empty() || peer.name.len() > 100 {
-            return Err(Error::Untrusted);
-        }
-        // Explicit re-pairing may replace a revoked identity; ordinary connections cannot.
-        self.conn.execute("INSERT INTO lan_peers(id,name,certificate,signing_key,address) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET name=excluded.name,certificate=excluded.certificate,signing_key=excluded.signing_key,address=excluded.address,revoked=0",params![peer.id,peer.name,peer.certificate,peer.signing_key,peer.address])?;
-        Ok(())
+        pin_peer(&self.conn, &self.device_id, peer)
     }
     pub fn lan_revoke(&mut self, id: &str) -> Result<()> {
         self.conn.execute(
@@ -592,7 +629,7 @@ impl Store {
         if events.len() > PAGE || serde_json::to_vec(events)?.len() > MAX_WIRE {
             return Err(Error::Invalid("sync batch limit"));
         }
-        if !self.lan_peers()?.iter().any(|p| p.id == peer && !p.revoked) {
+        if self.lan_peer(peer)?.is_none_or(|p| p.revoked) {
             return Err(Error::Untrusted);
         }
         let tx = self.conn.transaction()?;
@@ -706,8 +743,8 @@ impl Store {
         {
             return Err(Error::Schema);
         }
+        crate::pairing::reconcile_paired_persona(&tx, &self.device_id, &self.profile_id)?;
         tx.commit()?;
-        self.reconcile_paired_persona()?;
         Ok(count)
     }
     pub fn lan_conflicts(&self) -> Result<Vec<Value>> {

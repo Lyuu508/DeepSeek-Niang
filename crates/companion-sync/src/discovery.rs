@@ -1,6 +1,11 @@
 use crate::{Error, Result, transport::private};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, net::IpAddr, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeMap,
+    net::{IpAddr, SocketAddr},
+    sync::Mutex,
+    time::Instant,
+};
 pub const SERVICE: &str = "_dscompanion._tcp.local.";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Candidate {
@@ -15,9 +20,10 @@ pub trait Discovery: Send + Sync {
         None
     }
 }
+type CachedCandidates = BTreeMap<(String, String), (Candidate, Instant)>;
 pub struct Mdns {
     daemon: Mutex<Option<mdns_sd::ServiceDaemon>>,
-    found: std::sync::Arc<Mutex<BTreeMap<String, (Candidate, Instant)>>>,
+    found: std::sync::Arc<Mutex<CachedCandidates>>,
 }
 impl Default for Mdns {
     fn default() -> Self {
@@ -48,15 +54,18 @@ impl Discovery for Mdns {
                 match event {
                     mdns_sd::ServiceEvent::ServiceResolved(info) => {
                         let mut found = found.lock().unwrap_or_else(|e| e.into_inner());
+                        found.retain(|_, (_, at)| at.elapsed().as_secs() < 120);
                         for ip in info.get_addresses() {
                             let ip: IpAddr = ip.to_ip_addr();
                             if private(ip) {
-                                let address = format!("{ip}:{}", info.get_port());
-                                if found.len() >= 64 {
+                                let address =
+                                    SocketAddr::new(ip.to_canonical(), info.get_port()).to_string();
+                                let key = (info.get_fullname().to_owned(), address.clone());
+                                if found.len() >= 64 && !found.contains_key(&key) {
                                     continue;
                                 }
                                 found.insert(
-                                    info.get_fullname().into(),
+                                    key,
                                     (
                                         Candidate {
                                             instance: info.get_fullname().into(),
@@ -72,7 +81,7 @@ impl Discovery for Mdns {
                         found
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .remove(&name);
+                            .retain(|(instance, _), _| instance != &name);
                     }
                     _ => {}
                 }

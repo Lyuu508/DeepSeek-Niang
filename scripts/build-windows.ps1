@@ -19,6 +19,7 @@ try {
     # On Windows this also runs the actual Windows Credential Manager round-trip test.
     Invoke-Checked 'cargo' @('test','--workspace','--locked')
     Invoke-Checked 'npm' @('run','tauri','--','build','--target','x86_64-pc-windows-msvc','--bundles','nsis')
+    Invoke-Checked 'cargo' @('test','--manifest-path','apps/companion/src-tauri/Cargo.toml','--locked','--release','--target','x86_64-pc-windows-msvc')
     $TargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $ProjectRoot 'apps/companion/src-tauri/target' }
     $BundleRoot = Join-Path $TargetRoot 'x86_64-pc-windows-msvc/release/bundle'
     $Installers = @(Get-ChildItem -LiteralPath $BundleRoot -Filter '*.exe' -Recurse)

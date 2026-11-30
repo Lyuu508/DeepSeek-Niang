@@ -65,9 +65,13 @@ impl Store {
     }
     /// Make and verify a consistent copy of the committed database before an installer runs.
     pub fn backup_for_upgrade(&self, directory: &Path) -> Result<std::path::PathBuf> {
-        let io_error = |_| Error::Invalid("upgrade backup storage");
-        std::fs::create_dir_all(directory).map_err(io_error)?;
+        std::fs::create_dir_all(directory).map_err(|_| Error::Invalid("upgrade backup storage"))?;
         let backup = directory.join(format!("companion-{}.sqlite3", Uuid::new_v4()));
+        Self::backup_checked(&self.conn, &backup, SCHEMA_VERSION)?;
+        Ok(backup)
+    }
+    fn backup_checked(conn: &Connection, backup: &Path, version: u32) -> Result<()> {
+        let io_error = |_| Error::Invalid("upgrade backup storage");
         let pending = backup.with_extension("partial");
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -76,23 +80,33 @@ impl Store {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        drop(options.open(&pending).map_err(io_error)?);
+        let file = options.open(&pending).map_err(io_error)?;
         let result = (|| {
-            self.conn
-                .backup("main", &pending, rusqlite::backup::NO_PROGRESS)?;
-            let snapshot =
-                Connection::open_with_flags(&pending, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            conn.backup("main", &pending, rusqlite::backup::NO_PROGRESS)?;
+            let snapshot = Connection::open(&pending)?;
+            // The copy can inherit the source's WAL setting. Put this private
+            // snapshot in DELETE mode so it remains a complete single file.
+            let mode: String =
+                snapshot.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
             let outcome: String =
                 snapshot.pragma_query_value(None, "quick_check", |row| row.get(0))?;
-            if outcome != "ok" {
+            let schema: u32 =
+                snapshot.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if mode != "delete" || outcome != "ok" || schema != version {
                 return Err(Error::Invalid("upgrade backup integrity"));
             }
             drop(snapshot);
-            std::fs::rename(&pending, &backup).map_err(io_error)?;
-            Ok(backup)
+            file.sync_all().map_err(io_error)?;
+            drop(file);
+            std::fs::rename(&pending, backup).map_err(io_error)?;
+            Ok(())
         })();
         if result.is_err() {
-            let _ = std::fs::remove_file(&pending);
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let mut name = pending.as_os_str().to_os_string();
+                name.push(suffix);
+                let _ = std::fs::remove_file(name);
+            }
         }
         result
     }
@@ -177,11 +191,12 @@ impl Store {
         if (1..SCHEMA_VERSION).contains(&version) && path != Path::new(":memory:") {
             let backup =
                 path.with_extension(format!("pre-v{SCHEMA_VERSION}-{}.bak", Uuid::new_v4()));
-            conn.backup("main", backup, rusqlite::backup::NO_PROGRESS)?;
+            Self::backup_checked(&conn, &backup, version)?;
         }
         if version < SCHEMA_VERSION {
-            let preserved = if version > 0 {
-                [
+            let mut preserved = Vec::new();
+            if version > 0 {
+                for table in [
                     "messages",
                     "sync_events",
                     "memories",
@@ -202,28 +217,24 @@ impl Store {
                     "video_segments",
                     "video_analysis_results",
                     "video_memories",
-                ]
-                .iter()
-                .filter(|table| {
-                    conn.query_row(
+                    "companion_diary",
+                    "companion_diary_requests",
+                    "companion_diary_attempts",
+                ] {
+                    let exists = conn.query_row(
                         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
                         [table],
                         |r| r.get::<_, bool>(0),
-                    )
-                    .unwrap_or(false)
-                })
-                .map(|table| {
-                    Ok((
-                        *table,
-                        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
-                            r.get::<_, i64>(0)
-                        })?,
-                    ))
-                })
-                .collect::<Result<Vec<_>>>()?
-            } else {
-                Vec::new()
-            };
+                    )?;
+                    if exists {
+                        let count =
+                            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+                                r.get::<_, i64>(0)
+                            })?;
+                        preserved.push((table, count));
+                    }
+                }
+            }
             // SQLite's documented table-rebuild procedure: this connection is private,
             // guarded by the application file lock and has not been exposed to the app.
             // Validate all FKs explicitly before commit, then restore enforcement.

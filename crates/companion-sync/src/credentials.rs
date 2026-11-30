@@ -46,10 +46,6 @@ impl PairProvider {
     pub fn secret(&self) -> &Secret {
         &self.key.0
     }
-    fn copy(&self) -> Result<Self> {
-        let key = Secret::new(self.secret().expose().to_owned()).map_err(|_| Error::Vault)?;
-        Ok(Self::new(self.kind, self.settings.clone(), key))
-    }
 }
 
 pub trait ProviderHandoff: Send + Sync {
@@ -136,15 +132,12 @@ impl SyncService {
         else {
             return;
         };
-        if invite.version < 3 {
-            return;
-        }
         let Ok(Reply::Providers { providers }) = transport::request(
             &self.identity,
             endpoint,
             &invite.identity.certificate,
             true,
-            &Request::ProvidersHandoff {
+            &AuthenticatedRequest::ProvidersHandoff {
                 session: invite.session.clone(),
                 token: invite.token.clone(),
                 id: self.identity.public.id.clone(),
@@ -195,24 +188,18 @@ impl SyncService {
         session: &str,
         token: &str,
         id: &str,
-        client: Option<&str>,
+        certificate: &str,
         providers_only: bool,
     ) -> Result<Reply> {
         // A bootstrap Pair reply never carries a secret. The second connection
         // must present the trusted phone's TLS certificate, plus its own QR nonce.
-        let window = self.window.lock().map_err(|_| Error::Storage)?;
+        let mut window = self.window.lock().map_err(|_| Error::Storage)?;
         let store = self.store.lock().map_err(|_| Error::Storage)?;
-        let trusted = store
-            .lan_peers()?
-            .into_iter()
-            .find(|p| p.id == id && !p.revoked)
-            .ok_or(Error::Authentication)?;
-        if client != Some(trusted.certificate.as_str()) {
-            return Err(Error::Authentication);
-        }
-        let w = window.as_ref().ok_or(Error::Pair)?;
+        self.authorize(&store, id, certificate)?;
+        let w = window.as_mut().ok_or(Error::Pair)?;
         let token = sha2::Sha256::digest(unhex(token)?);
         if !self.windows_host.load(Ordering::Acquire)
+            || !w.share_credentials
             || !w.approved
             || !w.committed
             || w.authority.is_none()
@@ -225,27 +212,17 @@ impl SyncService {
             return Err(Error::Pair);
         }
         if providers_only {
-            let providers = w
-                .providers
-                .as_ref()
-                .ok_or(Error::Vault)?
-                .iter()
-                .map(PairProvider::copy)
-                .collect::<Result<Vec<_>>>()?;
+            let providers = w.providers.take().ok_or(Error::Pair)?;
             return Ok(Reply::Providers { providers });
         }
         if w.api_key_unavailable {
             return Err(Error::Vault);
         }
-        let key = w
-            .api_key
-            .as_ref()
-            .map(|key| {
-                Secret::new(key.expose().to_owned())
-                    .map(CredentialPacket)
-                    .map_err(|_| Error::Vault)
-            })
-            .transpose()?;
+        if w.key_handoff_used {
+            return Err(Error::Pair);
+        }
+        w.key_handoff_used = true;
+        let key = w.api_key.take().map(CredentialPacket);
         Ok(Reply::Credentials { key })
     }
     pub(super) fn receive_api_configuration(
@@ -271,7 +248,7 @@ impl SyncService {
                     endpoint,
                     &invite.identity.certificate,
                     true,
-                    &Request::CredentialHandoff {
+                    &AuthenticatedRequest::CredentialHandoff {
                         session: invite.session.clone(),
                         token: invite.token.clone(),
                         id: self.identity.public.id.clone(),
