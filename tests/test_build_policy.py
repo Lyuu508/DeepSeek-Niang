@@ -1,6 +1,7 @@
 """Build/export policy tests with temporary fixtures; not Android native verification."""
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +24,26 @@ class BuildPolicy(unittest.TestCase):
         self.assertFalse(config['bundle']['windows']['nsis']['displayLanguageSelector'])
         self.assertEqual(config['bundle']['windows']['wix']['language'], 'zh-CN')
         self.assertEqual(config['identifier'], 'io.local.deepseekcompanion')
+    def test_all_native_handlers_have_explicit_local_window_capabilities(self):
+        app = ROOT / 'apps/companion/src-tauri'
+        source = (app / 'src/lib.rs').read_text(encoding='utf-8')
+        handler = source.split('generate_handler![', 1)[1].split('])', 1)[0]
+        commands = {path.rsplit('::', 1)[-1] for path in
+                    re.findall(r'^\s+((?:[a-z_]+::)*[a-z_]+),\s*$', handler, re.M)}
+        manifest = (app / 'build.rs').read_text(encoding='utf-8')
+        self.assertEqual(commands, set(re.findall(r'^\s+"([a-z_]+)",', manifest, re.M)))
+        allowed = set()
+        for config in (app / 'capabilities').glob('*.json'):
+            definition = json.loads(config.read_text(encoding='utf-8'))
+            allowed_here = {p for p in definition['permissions'] if isinstance(p, str) and p.startswith('allow-')}
+            if config.name != 'default.json':
+                self.assertFalse({'allow-diary-list', 'allow-diary-export', 'allow-diary-change'} & allowed_here)
+            else:
+                self.assertEqual(definition['windows'], ['main'])
+                self.assertNotIn('remote', definition)
+            allowed.update(allowed_here)
+        self.assertEqual({'allow-' + cmd.replace('_', '-') for cmd in commands}, allowed)
+
     def test_android_preparation_is_idempotent_and_disables_automatic_backup(self):
         prepare = module("prepare_android")
         with tempfile.TemporaryDirectory() as folder:

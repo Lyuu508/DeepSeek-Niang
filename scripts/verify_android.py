@@ -56,7 +56,7 @@ def verify(apk, signed=True, test_package=False, fresh_test=False):
         assert voice_bridge, 'On-device voice bridge missing from compiled Android code'
         native = package.read('lib/arm64-v8a/libcompanion_app_lib.so')
         assert all(command in native for command in [b'set_font_scale', b'change_recycled_personas',
-            b'inspect_plugin', b'due_plugin_reminders']), 'Compiled interface IPC is missing'
+            b'inspect_plugin', b'due_plugin_reminders', b'diary_list', b'diary_request', b'diary_source']), 'Compiled interface IPC is missing'
         for asset in ['portrait-full.webp','avatar-chibi.webp','peeking.webp','scene-night.webp']:
             assert ('branding/ocean/'+asset).encode() in native, f'Missing installed art asset: {asset}'
     badging = subprocess.check_output(sdk_command(tools,'aapt2','dump','badging',str(apk)), text=True)

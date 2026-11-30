@@ -85,9 +85,24 @@ def launch():
 
 
 def capture_diary(evidence):
-    if tap('她的日记本'):
+    if not tap('她的日记本'):
+        return False
+    labels = {node.get(key) for node in app_nodes() for key in ('text', 'content-desc')}
+    errors = ('OPERATION_FAILED', 'STORAGE_ERROR', 'INVALID_INPUT')
+    if any(error in label for error in errors for label in labels if label):
+        return False
+    if '请她写一篇' not in labels or not snapshot(evidence, 'ANDROID-DIARY.png'):
+        return False
+    if not tap('请她写一篇'):
+        return False
+    shell('input', 'swipe', '360', '1300', '360', '760', '400')
+    for _ in range(4):
         labels = {node.get(key) for node in app_nodes() for key in ('text', 'content-desc')}
-        return '请她写一篇' in labels and snapshot(evidence, 'ANDROID-DIARY.png')
+        if any(label and '已请求写日记' in label for label in labels):
+            return True
+        if any(error in label for error in errors for label in labels if label):
+            return False
+        time.sleep(0.5)
     return False
 
 
