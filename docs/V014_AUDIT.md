@@ -25,7 +25,7 @@
 | P2 | `storage.rs` 的更新备份和迁移备份各自实现。部分失败路径会留下半成品。初次改动的全量回归还发现快照会继承 WAL 模式并留下附属文件。 | 两条路径使用统一的在线备份，临时文件改为独立数据库格式，验证 schema 和完整性，刷盘后发布。重跑 v1、v2、v3、v4、v6、v11 的保全与回滚测试。 |
 | P2 | `companion-chat/src/proactive.rs` 将主动分享真实调用耗时截断为一分钟，令长等待的使用记录时间与实际不符。日常面板接收极端日期值会触发整数溢出。 | 保留完整单调时钟耗时并检查日期计算。现有过期、取消、预算和重启用例继续验证。新增极端日期输入用例。 |
 | P2 | 主 WebView 发生 React 渲染异常时没有应用级恢复入口。 | 加入错误边界与重新载入操作。诊断从应用已保存数据重新读取。 |
-| P3 | Windows 命令沿用通用平台钥匙，Keystore 和 Android 音频插件编译覆盖多于独立原生单元测试。 | 明确平台入口和覆盖边界。Windows 使用原生 Credential Manager 验证，Android APK 使用现有系统签名和识别。完整语音硬件验收仍需要设备。 |
+| P3 | Android Keystore 与语音插件已有编译和安装覆盖。独立凭据恢复、硬件录音与系统语音测试覆盖仍有限。 | 明确平台入口和覆盖边界。Windows 使用原生 Credential Manager 验证，Android APK 使用现有系统签名和识别。完整语音硬件验收仍需要设备。 |
 
 本轮没有把不提供客户端证书能完成旧握手、平台暂未支持、历史界面断言或未解依赖维护警告判为已发生的数据泄露。两个目前可发布平台的原生升级验收结果见对应 Actions 附件。
 
@@ -54,3 +54,17 @@ v0.1.4 延续 schema 12。既有迁移文件保留原校验值。旧库升级前
 CI 使用 Rust 1.99.0、Node.js 24 和 npm 锁文件，Android 使用 JDK 21、SDK 36、Build Tools 36.0.0 与 NDK 28.2.13676358。Windows 使用 GitHub 托管的 MSVC 工具和 WebView2。Tauri CLI、React、TypeScript 与 Rust 原生依赖版本以仓库锁文件为准。
 
 本地可运行 `python3 scripts/check_workspaces.py`、`cargo test --workspace --locked`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`python3 scripts/check_schema.py` 和 `npm run build`。原生 Windows 测试由 `scripts/build-windows.ps1` 运行。Android 覆盖安装验证使用原版与候选版的真实 APK，并限制夹具写入到专门的测试模拟器。
+
+
+## v0.1.4 发布验收
+
+双端正式安装包来自 `22b36a179ba0a3b65441f31a444f1bdb359b555a`。公开发布后已回下载 15 项附件并核对 SHA-256，原 v0.1.3 版本继续可用。[正式发布](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.4) · [改动文件清单](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/CHANGED-FILES.txt) · [构建报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/BUILD-RESULTS.json)
+
+- Android API 35 和 API 36 模拟器均验证了同签名覆盖安装、首装时间及 SQLite 人格、聊天、记忆和日记保留。API 36 另验证了共同回忆和日记界面。验收夹具在模拟器上使用 ADB 的调试权限，并等待 adbd 重连。安装包的原身份和签名校验仍由系统完成。[API 36](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/ANDROID-UPGRADE.json) · [API 35](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/ANDROID-UPGRADE-API35.json)
+- Windows 在含中文和空格的路径覆盖升级。默认卸载保留 SQLite 档案，重装能读取同一档案。静默测试未找到匹配的快捷方式，互动安装和中文 Windows 用户账户仍需实机核对。[覆盖升级](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/WINDOWS-UPGRADE.json) · [卸载重装](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/WINDOWS-REINSTALL.json)
+- 190 个 Rust 测试、27 个 Python 测试、5 项同步前端校验、浏览器主套件及平台回归通过。独立 SQLite 页数限制模拟触发 `SQLITE_FULL`，未提交写入回滚，原有测试记录与完整性保留。[自动化测试记录](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/AUTOMATED-TEST-RESULTS.txt) · [依赖清单与扫描](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/DEPENDENCIES.zip)
+- 构建时 GitHub 正式 Android 签名变量不可用。对已通过编译的 ARM64 APK 使用本任务中已验证的原证书对应密钥离线签署。签名前后核对 APK 非签名内容，签名变量和历史 Release 保留原状。[签名与原生验收](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/TEST-REPORT.md)
+
+- 发布后用此提交的更新器访问实际 GitHub 正式版。Windows x64 和 Android ARM64 都发现了 v0.1.4，下载摘要和再次校验均匹配。同版本不会重复显示更新。[发布后的更新器验证](https://github.com/Lyuu508/DeepSeek-Niang/actions/runs/46560932128)
+
+实体 Windows、实体 Android、家庭局域网与真实付费 API 的验证尚未完成。NAS 常驻和自动主机切换保留为后续事项。

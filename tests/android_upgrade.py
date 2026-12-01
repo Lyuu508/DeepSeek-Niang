@@ -137,8 +137,18 @@ def fixture_database(local, remote):
 def seed_existing_android_profile(directory):
     from upgrade_database import seed
     assert shell('getprop', 'ro.kernel.qemu') == '1', 'Private fixture seeding requires a disposable emulator'
-    adb('root')
-    adb('wait-for-device', timeout=25)
+    assert shell('getprop', 'ro.debuggable') == '1', 'The selected emulator image does not support adb root'
+    for _ in range(3):
+        if shell('id', '-u') == '0':
+            break
+        # adbd may close the old connection while it restarts. Require actual
+        # root on the reconnected disposable emulator before fixture access.
+        result = subprocess.run(['adb', 'root'], capture_output=True, text=True, timeout=20)
+        print(f'adb root exit status after requesting restart: {result.returncode}', flush=True)
+        adb('wait-for-device', timeout=25)
+        if shell('id', '-u') == '0':
+            break
+        time.sleep(1)
     assert shell('id', '-u') == '0', 'This emulator cannot inspect a production profile for an upgrade test'
     files = shell('find', f'/data/user/0/{APP}', '-name', 'companion.sqlite3').splitlines()
     assert len(files) == 1 and re.fullmatch(r'/data/user/0/io\.local\.deepseekcompanion/[A-Za-z0-9/_.-]+', files[0]), 'Expected exactly one native database'
@@ -204,7 +214,12 @@ def main(original, candidate, evidence):
             report['sqlite_before_and_after'] = 12
             report['saved_profile_chat_memory_diary_verified'] = True
             launch()
-            assert chat_visible(), 'Upgraded app did not reopen the verified profile'
+            for _ in range(8):
+                if chat_visible():
+                    break
+                time.sleep(2)
+            else:
+                raise AssertionError('Upgraded app did not reopen the verified profile')
         assert snapshot(evidence), 'Android chat screenshot could not be captured'
         report['shared_memories_view_verified'] = capture_shared_memories(evidence)
         if tuple(map(int, details['version'].split('.'))) >= (0, 1, 3):

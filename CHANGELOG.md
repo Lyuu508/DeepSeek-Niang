@@ -9,6 +9,7 @@
 - 支持局域网 IPv4 与本地 IPv6，修复不可用游标引发的提前写入和配对冲突后的残留授权。
 - 更新器要求官方发布元数据的摘要并在安装前再核对。新增可校验的本机快照和离线恢复副本工具。
 - 修复 RustSec 公告覆盖的传递依赖，补充测试覆盖核对、依赖扫描及双端覆盖升级验收。[审计与验收](docs/V014_AUDIT.md)
+- Windows 托管运行器与两组 Android 模拟器完成正式版覆盖升级。验证了原人格、聊天、记忆和日记，Windows 默认卸载后重装也能读取原档案。[正式发布](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.4) · [验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/TEST-REPORT.md)
 
 ## v0.1.3 · 自主回忆与她的日记本（2026-11-30）
 
