@@ -23,3 +23,9 @@
 schema 13 在原表基础上新增虚拟作息记录和日记的来源日期。保留 schema 1–12 的迁移内容，升级先做一致性快照，再在事务中迁移和检查。已发布 Android 包使用原 applicationId 和证书，版本代码由 1015 递增到 1016。升级保留身份、配对记录和原有档案。
 
 配对设备沿用已验证的 mTLS、事件签名和数据归属校验。两台设备升级到同一数据协议版本后交换新增作息记录。只有当前授权节点可推进关键状态或领取对应的共享付费任务。主机断线后，另一台设备仍可聊同一人格，显示最后同步的生活记录。未来 NAS 可接同一服务和调度入口。部署和跨主机执行权交接按 v0.1.7 计划推进。[长期架构](ARCHITECTURE.md#agent-core-长期架构规范)
+
+## 正式安装包与验收
+
+两端安装包来自 `82535dd68e53a33a5dc5f5dbedd1761bc3eaeb5a`。Windows 托管运行器与 Android API 35、36 模拟器均覆盖安装 v0.1.4，并打开迁移后的档案。[正式发布](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.5) · [测试报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/TEST-REPORT.md) · [界面截图](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/UI-EVIDENCE.zip) · [发布核查](https://github.com/Lyuu508/DeepSeek-Niang/actions/runs/47063064809)
+
+Android 使用既有正式证书签署。仓库公布的证书指纹记录在版本台账，后续可用已发布原包对照签名身份。[版本台账](../VERSION_HISTORY.json)

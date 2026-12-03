@@ -2,11 +2,11 @@
 
 一款面向 Windows 与 Android 的本地优先 AI 陪伴软件，让不同人格拥有各自延续的聊天、记忆与虚拟日常。
 
-**[下载 v0.1.4 Windows EXE](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/DeepSeek-Niang_0.1.4_windows-x64-setup.exe) · [下载 v0.1.4 Android APK](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/DeepSeek-Niang_0.1.4_android-arm64.apk) · [安装与首次使用](#安装与首次使用)**
+**[下载 v0.1.5 Windows EXE](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/DeepSeek-Niang_0.1.5_windows-x64-setup.exe) · [下载 v0.1.5 Android APK](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/DeepSeek-Niang_0.1.5_android-arm64.apk) · [安装与首次使用](#安装与首次使用)**
 
-**v0.1.4 正式版**收紧首次扫码与正式同步的认证，新增 IPv6 局域网连接和 SQLite 手动快照，并加强更新校验。Android 沿用正式包名和证书，版本代码为 1015。[发布页](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.4) · [安全审计](docs/V014_AUDIT.md) · [更新日志](CHANGELOG.md)
+**v0.1.5 正式版**新增现实时间感知、动态虚拟生物钟、虚拟精力与生活时间轴。Windows 和 Android 均内置本地 Agent Core。Android 沿用正式包名和原证书，版本代码为 1016。[发布页](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.5) · [功能与迁移说明](docs/V015_RUNTIME.md) · [更新日志](CHANGELOG.md)
 
-双端安装包均来自 `22b36a1`。Windows 托管运行器、Android API 35 和 API 36 模拟器完成 v0.1.3 覆盖升级，均核对了原人格、聊天、记忆和日记。[源码](https://github.com/Lyuu508/DeepSeek-Niang/tree/22b36a179ba0a3b65441f31a444f1bdb359b555a) · [构建报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/BUILD-RESULTS.json) · [SHA-256 校验](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.4/SHA256SUMS.txt)
+双端安装包均来自 `82535dd`。Windows 托管运行器、Android API 35 和 API 36 模拟器完成 v0.1.4 覆盖升级，核对了原人格、聊天、记忆和日记。[源码](https://github.com/Lyuu508/DeepSeek-Niang/tree/82535dd68e53a33a5dc5f5dbedd1761bc3eaeb5a) · [构建报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/BUILD-RESULTS.json) · [SHA-256 校验](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/SHA256SUMS.txt)
 
 v0.0.10 为 Windows 和 Android 更新海洋主题，包含三视图生成的角色素材、主题配色、深海夜色和全套页面设计。[设计与验收](docs/V010_OCEAN_UI.md) · [素材清单](assets/branding/ocean-art.json)
 
@@ -37,6 +37,8 @@ v0.1.5 的「关系与日常」新增虚拟生物钟、精力和按人格时区�
 
 ## 界面预览
 
+v0.1.5 的界面截图含已安装 Windows 客户端、Android 模拟器和单独标记的浏览器夹具。[生活界面截图](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/UI-EVIDENCE.zip)
+
 v0.1.3 的日记截图来自已安装的 Windows 客户端和 Android 模拟器。[日记本截图和浏览器验证图](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.3/UI-EVIDENCE.zip)
 
 v0.1.2 的安装后截图和共同回忆交互截图见本次报告。截图资料标注了 Windows 托管运行器、Android 模拟器或浏览器夹具来源。[界面截图 ZIP](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.2/UI-EVIDENCE.zip)
@@ -54,12 +56,21 @@ v0.1.1 返工的桌面与竖屏修改前后截图、布局测量及浏览页已�
 | 找回旧话题 | 按当前话题检索相关旧聊片段，与长期记忆共用有限上下文预算 |
 | 关系与情绪 | 查看熟悉、信任、好感、亲密、舒适及变化历史；关系和情绪状态参与回复上下文 |
 | 局域网同步 | 电脑出码、手机扫码；同步聊天、人格、记忆及相关陪伴记录，保留离线后的补传机制 |
-| 虚拟生活 | Windows 应用运行时推进活动和多日计划，查看进度、日记、兴趣及来源记录 |
-| 主动分享与用量 | Windows 运行时可从已授权的事件、共同回忆和日常结果挑选话题，按预算调用 DeepSeek。手机同步已发送记录 |
+| 虚拟生活 | 本机核心根据真实时间推进虚拟作息和活动，查看精力、日记、兴趣及来源记录 |
+| 主动分享与用量 | 本机执行节点可从已授权的事件、共同回忆和日常结果挑选话题，按预算调用 DeepSeek。配对设备同步已发送记录 |
 
 自动记忆和旧聊检索采用本地规则，可能遗漏或未命中。重要信息建议手动核对、保存，不承诺无限记忆。
 
 ## 下载安装
+
+### v0.1.5 正式版
+
+| 平台 | 安装包 | 适用范围 |
+| --- | --- | --- |
+| Windows | [下载安装程序 EXE](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/DeepSeek-Niang_0.1.5_windows-x64-setup.exe) | Windows 10/11，x64 |
+| Android | [下载 ARM64 APK](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/DeepSeek-Niang_0.1.5_android-arm64.apk) | Android 10 及以上，ARM64 |
+
+从 v0.1.4 直接覆盖升级。Windows 安装器沿用 `NotSigned` 分发方式，可在核对摘要后按系统提示手动安装。Android 包名为 `io.local.deepseekcompanion`，版本代码为 1016。局域网同步新增作息记录需要两端升级到同一版本。[SHA-256 校验](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/SHA256SUMS.txt) · [开发与验收](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/TEST-REPORT.md)
 
 ### v0.1.4 正式版
 
@@ -115,7 +126,7 @@ Android 继续沿用已公开 v0.1.1 验收包的包名 `io.local.deepseekcompan
 ## 安装与首次使用
 
 1. **下载并校验。** 从上面的官方 Release 下载对应安装包，对照 SHA-256 清单。已有用户先阅读[升级与数据保护说明](docs/USAGE.md#升级与数据保护)。
-2. **安装 Windows 版。** 完全退出旧程序后运行 EXE。启动后打开顶栏「桌宠」，勾选「显示桌宠」。缺少 WebView2 时，使用微软官方运行库。v0.1.4 正式 EXE 沿用未做 Authenticode 签名的分发方式，系统可能提示未知发布者。请保留系统防护。
+2. **安装 Windows 版。** 完全退出旧程序后运行 EXE。启动后打开顶栏「桌宠」，勾选「显示桌宠」。缺少 WebView2 时，使用微软官方运行库。v0.1.5 正式 EXE 沿用未做 Authenticode 签名的分发方式，系统可能提示未知发布者。请保留系统防护。
 3. **安装 Android 版。** 按系统提示为所用浏览器或文件管理器临时允许安装 APK。若提示签名冲突，停止并保留旧应用及数据，不要通过卸载来强行安装。
 4. **配置聊天。** 打开“设置”，先验证安全存储，再保存自己的 DeepSeek API Key。密钥由本机系统安全存储保管，不要贴到 Issue、聊天记录或公开截图中。
 5. **开始使用。** 进入默认人格聊天，或通过“人格管理”创建自己的角色；在“本地数据”中核对和管理长期记忆。

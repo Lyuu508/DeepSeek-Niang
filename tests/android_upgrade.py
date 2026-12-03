@@ -31,6 +31,7 @@ def install_time(version_code, version_name):
 
 def app_nodes():
     try:
+        shell('rm', '-f', DUMP)
         shell('uiautomator', 'dump', '--compressed', DUMP, timeout=12)
         window = ET.fromstring(adb('exec-out', 'cat', DUMP, timeout=5))
     except (ET.ParseError, subprocess.SubprocessError):
@@ -38,12 +39,13 @@ def app_nodes():
     return [node for node in window.iter('node') if node.get('package') == APP]
 
 
-def chat_visible():
+def chat_visible(profile_marker=None):
     nodes = app_nodes()
     labels = {node.get(key) for node in nodes for key in ('text', 'content-desc')}
     return (any(node.get('class') == 'android.webkit.WebView' for node in nodes)
             and bool(labels.intersection({'聊天', '手机聊天', '手机设置', 'DeepSeek娘'}))
-            and not any('OPERATION_FAILED' in label for label in labels if label))
+            and not any('OPERATION_FAILED' in label for label in labels if label)
+            and (profile_marker is None or any(profile_marker in label for label in labels if label)))
 
 
 def snapshot(evidence, name='ANDROID-APP.png'):
@@ -90,19 +92,31 @@ def capture_virtual_life(evidence):
         time.sleep(2)
     if not (tap('打开侧栏') and tap('关系与日常')):
         return (False, False)
-    captured = (False, False)
-    for _ in range(12):
-        labels = {node.get(key) for node in app_nodes() for key in ('text', 'content-desc')}
-        clock, timeline = captured
-        if not clock and '虚拟生物钟' in labels:
-            clock = snapshot(evidence, 'ANDROID-RHYTHM.png')
-        if not timeline and '生活时间轴' in labels:
-            timeline = snapshot(evidence, 'ANDROID-LIFE-TIMELINE.png')
-        captured = (clock, timeline)
-        if all(captured):
-            break
-        shell('input', 'swipe', '360', '1220', '360', '690', '450')
-    return captured
+    captured = [False, False]
+    screenshots = ('ANDROID-RHYTHM.png', 'ANDROID-LIFE-TIMELINE.png')
+    with TemporaryDirectory(prefix='deepseek-android-screen-') as directory:
+        temp = Path(directory)
+        for _ in range(18):
+            if snapshot(temp, 'viewport.png'):
+                viewport = temp / 'viewport.png'
+                recognized = subprocess.check_output(
+                    ['tesseract', str(viewport), 'stdout', '-l', 'chi_sim', '--psm', '11'],
+                    text=True, stderr=subprocess.DEVNULL, timeout=15)
+                visible = re.sub(r'\s+', '', recognized)
+                # Accessibility exposes headings that sit outside the viewport.
+                # Require the installed WebView's visible text before keeping a capture.
+                rhythm = re.search(r'清醒|睡眠|等待开始', visible) and re.search(
+                    r'精力|困倦|执行节点在线|最近记录|运行后会记录', visible)
+                timeline = ('时间轴' in visible and '今天' in visible and '昨天' in visible)
+                for index, present in enumerate((rhythm, timeline)):
+                    if present and not captured[index]:
+                        shutil.copyfile(viewport, evidence / screenshots[index])
+                        captured[index] = True
+                if all(captured):
+                    break
+            shell('input', 'swipe', '360', '1280', '360', '720', '950')
+            time.sleep(0.42)
+    return tuple(captured)
 
 
 def launch():
@@ -222,13 +236,17 @@ def main(original, candidate, evidence):
         report['upgrade_installed'] = True
         launch()
         report['launch_status_ok'] = True
-        for _ in range(10):
+        profile_marker = upgrade_fixture[1]['token'] if upgrade_fixture else None
+        # A rendered shell can appear before the new process opens SQLite.
+        # Wait for a real seed record from this launch, then stop for inspection.
+        for _ in range(14):
             snapshot(evidence)
-            if chat_visible():
+            if chat_visible(profile_marker):
                 report['webview_chat_visible'] = True
                 break
             time.sleep(3)
-        assert report['webview_chat_visible'], 'Installed Android chat was not verified in WebView'
+        assert report['webview_chat_visible'], 'Installed Android chat and seeded profile were not verified in WebView'
+        report['fresh_launch_profile_verified'] = bool(profile_marker)
         if upgrade_fixture is not None:
             from upgrade_database import verify
             remote, record = upgrade_fixture
@@ -256,6 +274,7 @@ def main(original, candidate, evidence):
                 rhythm, timeline = capture_virtual_life(evidence)
                 report['rhythm_view_captured'] = rhythm
                 report['timeline_view_captured'] = timeline
+                report['life_screenshot_confirmation'] = 'OCR of the installed WebView viewport'
             except (OSError, subprocess.SubprocessError):
                 report['rhythm_view_captured'] = False
                 report['timeline_view_captured'] = False

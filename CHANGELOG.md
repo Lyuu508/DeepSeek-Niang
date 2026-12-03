@@ -8,6 +8,7 @@
 - 增加生活时间轴与虚拟生物钟，聊天、日记和主动消息可基于已有生活事件。可核对实际工具记录和离线推算记录。
 - 增加按预算运行的 DeepSeek 生活决策。Windows 可继续在托盘运行，Android 在系统允许的范围内从本机运行虚拟生活。
 - SQLite 升至 schema 13。同步沿用原有认证和执行归属，Android 版本代码为 1016。[实现与迁移说明](docs/V015_RUNTIME.md)
+- 原地覆盖 v0.1.4 已通过 Windows 托管运行器与 Android API 35、36 模拟器验收。[正式发布](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.5) · [验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/TEST-REPORT.md)
 
 ## v0.1.4 · 安全与系统稳定性专项更新
 
