@@ -46,10 +46,12 @@ export type ChatEvent =
  | {type:'finished';request_id:string;conversation_id:string;message:ChatMessage;usage:TokenUsage|null;error:ChatFailure|null}
  | {type:'failed';request_id:string;conversation_id:string;error:ChatFailure};
 
+export type SleepPreference = "early"|"regular"|"night_owl"|"flexible"|"nap";
 export interface CompanionPreferences {
  relationship_enabled:boolean;automatic_memory:boolean;memory_context:boolean;memory_limit:number;
  memory_tools?:boolean;archive_recollection?:boolean;diary_enabled?:boolean;diary_sync?:boolean;
  memory_budget_bytes:number;context_budget_bytes:number;life_enabled:boolean;preferred_activity:string;
+ life_model_enabled?:boolean;sleep_preference?:SleepPreference;consider_user_schedule?:boolean;life_timezone?:string|null;
  proactive_enabled:boolean;proactive_mode:"off"|"quiet"|"natural"|"active"|"custom";proactive_model_enabled:boolean;proactive_token_budget:number;notifications_enabled:boolean;proactive_interval_minutes:number;proactive_daily_limit:number;
  quiet_start_minute:number;quiet_end_minute:number;timezone_offset_minutes:number;
 }
@@ -64,7 +66,23 @@ export interface MemoryContext {
 export interface ManagedMemory {id:string;text:string;version:number;revision:string;source_excerpt:string|null;source_life_event_id?:string|null;kind:string;importance_milli:number;pinned:boolean;api_allowed:boolean;owner_locked:boolean;source_kind:string;source_message_id:string|null;created_at_ms:number|null;updated_at_ms:number|null;last_used_at_ms?:number|null;context?:MemoryContext}
 export interface MemoryEdit {id:string|null;expected_version:number|null;expected_revision:string|null;text:string;kind:string;importance_milli:number;pinned:boolean;api_allowed:boolean;context?:MemoryContext}
 export interface MemoryCandidate {id:string;content:string;kind:string;source_message_id:string;created_at_ms:number;conflicting_memory_id:string|null}
+export interface LifeTime {
+ utc_ms:number;local_date:string;local_time:string;weekday:string;day_period:string;local_minute:number;
+ day:number;yesterday:string;tomorrow:string;zone:string;utc_offset_minutes:number;
+}
+export interface SleepRecord {
+ id:string;kind:'night'|'nap';started_at_ms:number;expected_end_at_ms:number;ended_at_ms:number|null;
+ recorded_at_ms:number;end_reason:'scheduled'|'inferred'|'disabled'|null;chat_interruption_at_ms:number|null;
+}
+export interface VirtualRhythm {
+ time:LifeTime;phase:'unstarted'|'awake'|'sleeping'|'briefly_awake';as_of_ms?:number;
+ energy?:number;fatigue?:number;drowsiness?:number;awake_ms?:number;sleep_debt_ms?:number;
+ active_sleep?:SleepRecord|null;slept_ms?:number|null;last_sleep_ms?:number|null;last_woke_at_ms?:number|null;
+ last_sleep_started_at_ms?:number|null;woke_today_at_ms?:number|null;consider_rest_at_ms?:number|null;
+ history:SleepRecord[];
+}
 export interface LifeSnapshot {
+ rhythm?:VirtualRhythm;
  host_device_id:string|null;heartbeat_at_ms:number|null;host_online:boolean;
  current:null|{id:string;kind:string;label:string;state:string;started_at_ms:number;scheduled_end_at_ms:number;updated_at_ms:number;execution_kind:'virtual';elapsed_ms?:number;progress_milli?:number;task_id?:string|null;plan_id?:string|null;error_code?:string|null};
  next_activity:string|null;today_events:{id:string;description:string;occurred_at_ms:number;kind:string}[];
@@ -75,14 +93,16 @@ export interface LifeSnapshot {
 export interface LifePlanInput {name:string;kind:string;steps:number;duration_ms:number}
 export interface LifePlan {id:string;name:string;state:string;next_step:number;steps:number;next_due_at_ms:number}
 export interface LifeInterest {id:string;name:string;strength:number;customized?:boolean;history:{source_event_id:string;at_ms:number;reason:string;from:number;to:number}[]}
-export interface LifeDiary {day:number;timezone_offset_minutes:number;events:{id:string;text:string;at_ms:number;source_id:string;source_kind:string;kind:string}[];chats:{source_id:string;text:string;at_ms:number;source_kind:string}[];moods:{source_id:string;mood:string;at_ms:number;source_kind:string}[];generator:string;api_requests:number}
+export interface LifeTimelineEvent {id:string;text:string;at_ms:number;source_id:string;source_kind:string;kind:string;recorded_at_ms?:number}
+export interface LifeDiary {day:number;zone?:string;day_start_ms?:number;day_end_ms?:number;timezone_offset_minutes:number;events:LifeTimelineEvent[];timeline?:LifeTimelineEvent[];chats:{source_id:string;text:string;at_ms:number;source_kind:string}[];moods:{source_id:string;mood:string;at_ms:number;source_kind:string}[];generator:string;api_requests:number}
 export interface LifeCost {by_activity:{activity:string;requests:number;measured_requests:number;prompt_tokens:number;completion_tokens:number;cost_micros:number|null;priced_requests:number}[];local_rule_tokens:number}
 export interface DailyUsage {weekly?:LifeCost;day_start_ms:number;timezone_offset_minutes:number;by_purpose:Record<'chat'|'memory'|'life',{requests:number;measured_requests:number;unknown_requests:number;prompt_tokens:number;completion_tokens:number}>;memory_and_life_provider:string}
-export interface CompanionSnapshot {agent?:AgentActivity|null;meter?:ModelUsage;recall?:{stored_messages:number;strategy:string;additional_model_requests:number};worker?:{error_code:string|null;failures:number};persona_id:string;relationship:BondSnapshot;mood:MoodSnapshot;memories:ManagedMemory[];memory_candidates:MemoryCandidate[];preferences:CompanionPreferences;life:LifeSnapshot;daily_usage:DailyUsage}
+export interface CompanionSnapshot {background_enabled?:boolean;agent?:AgentActivity|null;meter?:ModelUsage;recall?:{stored_messages:number;strategy:string;additional_model_requests:number};worker?:{error_code:string|null;failures:number};persona_id:string;relationship:BondSnapshot;mood:MoodSnapshot;memories:ManagedMemory[];memory_candidates:MemoryCandidate[];preferences:CompanionPreferences;life:LifeSnapshot;daily_usage:DailyUsage}
 
 
 export type DiaryKind = 'chat' | 'tool' | 'virtual';
 export interface DiaryEntry {
+ source_at_ms?:number|null;source_local_date?:string|null;
  id:string;source_kind:DiaryKind;source_id:string;source_label:string;created_at_ms:number;updated_at_ms:number;
  mood:string;title:string;body:string;virtual_interest:string;favorite:boolean;allow_chat:boolean;
  allow_proactive:boolean;sync_allowed:boolean;shared_at_ms:number|null;related_memory_ids:string[];

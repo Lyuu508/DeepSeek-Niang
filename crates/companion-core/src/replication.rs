@@ -48,6 +48,8 @@ pub(crate) const TABLES: &[(&str, &str)] = &[
     ("companion_preferences", "persona_id"),
     ("companion_memory_candidates", "id"),
     ("companion_hosts", "persona_id"),
+    ("companion_rhythm", "persona_id"),
+    ("companion_sleep", "id"),
     ("companion_activities", "id"),
     ("companion_life_events", "id"),
     ("character_interests", "id"),
@@ -935,6 +937,8 @@ fn legacy_default(table: &str, column: &str) -> Option<Value> {
         | ("companion_activities", "elapsed_ms" | "progress_milli" | "checkpoint_seq")
         | ("companion_life_events", "sequence") => Some(json!(0)),
         ("companion_activities", "duration_ms") => Some(json!(1200000)),
+        ("companion_activities", "virtual_name") => Some(json!("")),
+        ("companion_diary", "source_at_ms" | "source_local_date") => Some(Value::Null),
         _ => None,
     }
 }
@@ -1106,18 +1110,23 @@ fn validate_row(db: &Connection, e: &Change, local: &str) -> Result<()> {
         if e.row["device_id"] != e.origin {
             return Err(Error::Untrusted);
         }
-        let platform: String = db.query_row(
-            "SELECT platform FROM devices WHERE id=?1",
-            [&e.origin],
+        let eligible: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM devices d JOIN personas p ON p.profile_id=d.profile_id
+             WHERE d.id=?1 AND p.id=?2 AND d.platform IN ('windows','android'))",
+            params![e.origin, to_sql(&e.row["persona_id"])],
             |r| r.get(0),
         )?;
-        if platform != "windows" {
+        if !eligible {
             return Err(Error::Untrusted);
         }
     }
     if matches!(
         e.table.as_str(),
-        "companion_activities" | "companion_life_events" | "companion_proactive"
+        "companion_activities"
+            | "companion_rhythm"
+            | "companion_sleep"
+            | "companion_life_events"
+            | "companion_proactive"
     ) {
         let host: String = db.query_row(
             "SELECT device_id FROM companion_hosts WHERE persona_id=?1",
@@ -1599,6 +1608,89 @@ mod migration_tests {
             }
             b.lan_import(&a.device_id, &page).unwrap();
         }
+    }
+    #[test]
+    fn phone_and_desktop_converge_on_one_virtual_clock_even_when_phone_is_offline() {
+        use crate::companion::{CompanionPreferences, rhythm::SleepPreference, time::HOUR_MS};
+        let mut desktop = Store::open(":memory:").unwrap();
+        let mut phone = Store::open(":memory:").unwrap();
+        desktop.set_device_platform("windows").unwrap();
+        phone.set_device_platform("android").unwrap();
+        let anchor = chrono::DateTime::parse_from_rfc3339("2026-12-02T04:25:00+08:00")
+            .unwrap()
+            .timestamp_millis();
+        let desktop_persona = desktop.active_persona_id().unwrap();
+        let phone_persona = phone.active_persona_id().unwrap();
+        let mut prefs = CompanionPreferences {
+            life_enabled: false,
+            life_timezone: Some("Asia/Shanghai".into()),
+            sleep_preference: SleepPreference::NightOwl,
+            ..Default::default()
+        };
+        desktop
+            .save_companion_preferences(&desktop_persona, &prefs)
+            .unwrap();
+        desktop
+            .advance_life_runtime(anchor - 16 * HOUR_MS, 0, false)
+            .unwrap();
+        desktop
+            .advance_life_runtime(anchor - 30_000, 16 * HOUR_MS - 30_000, false)
+            .unwrap();
+        phone.advance_life_runtime(anchor, 0, false).unwrap();
+        assert!(phone.life_snapshot(&phone_persona, anchor).unwrap()["current"].is_object());
+        prefs.life_enabled = true;
+        desktop
+            .save_companion_preferences(&desktop_persona, &prefs)
+            .unwrap();
+        desktop
+            .advance_life_runtime(anchor, 16 * HOUR_MS, false)
+            .unwrap();
+        let sleeping = desktop.rhythm_snapshot(&desktop_persona, anchor).unwrap();
+        assert_eq!(sleeping["phase"], "sleeping");
+
+        paired(&mut desktop, &phone);
+        paired(&mut phone, &desktop);
+        // Both ends capture their own rows before importing the first reply,
+        // just as the authenticated exchange does.
+        capture(&mut phone);
+        replicate(&mut desktop, &mut phone);
+        phone
+            .bind_paired_host(&desktop.local_host_authority().unwrap())
+            .unwrap();
+        assert_eq!(phone.active_persona_id().unwrap(), desktop_persona);
+        let wakes = sleeping["active_sleep"]["expected_end_at_ms"]
+            .as_i64()
+            .unwrap();
+        // The phone cannot run its own copy of the desktop's plan when the host is unreachable.
+        phone
+            .advance_life_runtime(wakes + HOUR_MS, 20 * HOUR_MS, true)
+            .unwrap();
+        let stale = phone
+            .rhythm_snapshot(&desktop_persona, wakes + HOUR_MS)
+            .unwrap();
+        assert_eq!(stale["phase"], "sleeping");
+        assert_eq!(stale["active_sleep"], sleeping["active_sleep"]);
+        let transferred = phone
+            .life_snapshot(&desktop_persona, wakes + HOUR_MS)
+            .unwrap();
+        assert_eq!(transferred["can_control"], false);
+        assert_eq!(transferred["host_online"], false);
+        replicate(&mut phone, &mut desktop);
+        desktop
+            .advance_life_runtime(wakes + HOUR_MS, 25 * HOUR_MS, false)
+            .unwrap();
+        replicate(&mut desktop, &mut phone);
+        let recovered = phone
+            .rhythm_snapshot(&desktop_persona, wakes + HOUR_MS)
+            .unwrap();
+        assert_eq!(recovered["last_woke_at_ms"], wakes);
+        assert_eq!(recovered["history"][0]["end_reason"], "inferred");
+        assert_eq!(
+            recovered,
+            desktop
+                .rhythm_snapshot(&desktop_persona, wakes + HOUR_MS)
+                .unwrap()
+        );
     }
     #[test]
     fn recycle_bidirectional_restore_and_terminal_erasure_fence_offline_edits() {

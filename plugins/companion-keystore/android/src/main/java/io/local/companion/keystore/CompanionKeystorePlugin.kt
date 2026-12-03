@@ -40,6 +40,18 @@ class LanArgs { var port: Int = 0; var instance: String = "" }
 /** Private native bridge. No frontend permission or JS invoke handler grants readSecret. */
 @TauriPlugin
 class CompanionKeystorePlugin(private val activity: Activity) : Plugin(activity) {
+    @Command
+    fun companionRuntime(invoke: Invoke) {
+        activity.runOnUiThread {
+            val state = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
+            invoke.resolve(JSObject().apply {
+                put("foreground", state?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true)
+                put("uptimeMs", android.os.SystemClock.elapsedRealtime())
+                put("timezone", java.time.ZoneId.systemDefault().id)
+            })
+        }
+    }
+
     private val executor = Executors.newSingleThreadExecutor()
     private val nsd by lazy { activity.getSystemService(Context.NSD_SERVICE) as NsdManager }
     private val candidates = ConcurrentHashMap<Pair<String, String>, Long>()

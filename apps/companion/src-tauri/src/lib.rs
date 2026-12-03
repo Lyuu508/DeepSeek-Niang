@@ -1,6 +1,7 @@
 mod companion;
 #[cfg(target_os = "windows")]
 mod desktop_pet;
+mod life_runtime;
 mod sync;
 mod update;
 #[cfg(target_os = "windows")]
@@ -584,35 +585,14 @@ pub fn run() {
                 credentials,
                 DeepSeekClient::official()?,
             ));
-            let weak = Arc::downgrade(&service);
-            let boot = std::time::Instant::now();
             #[cfg(target_os = "windows")]
             app.manage(Arc::new(video::VideoHost::new(
                 service.store.clone(),
                 directory.join("video-work"),
-                boot,
+                std::time::Instant::now(),
             )));
             #[cfg(target_os = "windows")]
             app.manage(voice::windows::VoiceHost::new(directory.join("voice-work")));
-            std::thread::spawn(move || {
-                loop {
-                    let Some(service) = weak.upgrade() else { break };
-                    let cycle = std::time::Instant::now();
-                    let _ = tauri::async_runtime::block_on(service.life_tick_delayed(
-                        companion_core::chat::now_ms(),
-                        boot.elapsed().as_millis().min(i64::MAX as u128) as i64,
-                        cfg!(target_os = "windows"),
-                    ));
-                    #[cfg(target_os = "android")]
-                    let _ = tauri::async_runtime::block_on(
-                        service.diary_tick_if_focused(companion_core::chat::now_ms()),
-                    );
-                    drop(service);
-                    std::thread::sleep(
-                        std::time::Duration::from_secs(30).saturating_sub(cycle.elapsed()),
-                    );
-                }
-            });
             // Separate secure-storage slot from the local DeepSeek API key.
             let mut slot =
                 *Uuid::parse_str(&service.store.lock().map_err(|_| "storage lock")?.device_id)?
@@ -634,9 +614,11 @@ pub fn run() {
                 service: Mutex::new(None),
             });
             app.manage(host);
+            let runtime = Arc::downgrade(&service);
             app.manage(AppState(service));
             #[cfg(target_os = "windows")]
             desktop_pet::install(app.handle());
+            life_runtime::start(app.handle(), runtime);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -645,6 +627,18 @@ pub fn run() {
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
                 api.prevent_close();
+                let state = window.state::<AppState>();
+                let background = state
+                    .0
+                    .store
+                    .lock()
+                    .ok()
+                    .and_then(|store| store.background_companion_enabled().ok())
+                    .unwrap_or(false);
+                if background && desktop_pet::hide_main_to_tray(window) {
+                    return;
+                }
+                state.0.cancel_life_generation();
                 window.state::<Arc<video::VideoHost>>().stop();
                 window.app_handle().exit(0);
             }
@@ -697,6 +691,7 @@ pub fn run() {
             save_memory,
             delete_memory,
             companion::companion_snapshot,
+            companion::set_background_companion,
             companion::save_companion_preferences,
             companion::edit_companion_memory,
             companion::diary_list,

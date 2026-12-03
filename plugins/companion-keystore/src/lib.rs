@@ -6,6 +6,22 @@ use tauri::{
 #[cfg(target_os = "android")]
 pub struct KeystoreHandle<R: Runtime>(tauri::plugin::PluginHandle<R>);
 #[cfg(target_os = "android")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidRuntimeState {
+    pub foreground: bool,
+    pub uptime_ms: i64,
+    pub timezone: String,
+}
+#[cfg(target_os = "android")]
+impl<R: Runtime> KeystoreHandle<R> {
+    pub fn runtime_state(&self) -> Option<AndroidRuntimeState> {
+        self.0
+            .run_mobile_plugin("companionRuntime", serde_json::json!({}))
+            .ok()
+    }
+}
+#[cfg(target_os = "android")]
 impl<R: Runtime> Clone for KeystoreHandle<R> {
     fn clone(&self) -> Self {
         Self(self.0.clone())

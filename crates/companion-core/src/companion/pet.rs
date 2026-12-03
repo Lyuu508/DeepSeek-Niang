@@ -235,9 +235,20 @@ impl Store {
             .as_ref()
             .map(|row| row.0.as_str())
             .filter(|_| running && activity.as_ref().is_some_and(|a| a.is_virtual));
+        let sleeping = self.is_virtually_asleep(&persona.id)?
+            && self
+                .conn
+                .query_row(
+                    "SELECT heartbeat_at_ms FROM companion_hosts WHERE persona_id=?1",
+                    [&persona.id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()?
+                .is_some_and(|heartbeat| life::heartbeat_is_fresh(now, heartbeat));
         let pose = match (chat, mood, kind) {
             (PetChatState::Thinking, _, _) => PetPose::Thinking,
             (PetChatState::Replying, _, _) => PetPose::Replying,
+            (PetChatState::Idle, _, _) if sleeping => PetPose::Resting,
             (_, "happy" | "excited", _) => PetPose::Happy,
             (_, "shy", _) => PetPose::Shy,
             (_, "angry" | "hurt", _) => PetPose::Annoyed,

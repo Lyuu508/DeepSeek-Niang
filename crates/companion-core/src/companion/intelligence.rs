@@ -348,32 +348,30 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn clock_zone(&self, fallback_offset: i64) -> Result<(i64, String)> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT offset_minutes,zone_name FROM companion_device_clock WHERE id=1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .unwrap_or((fallback_offset, "configured-offset".into())))
-    }
-
     pub(crate) fn time_evidence(&self, persona: &str, now: i64) -> Result<Value> {
-        let (offset, zone) =
-            self.clock_zone(self.companion_preferences(persona)?.timezone_offset_minutes)?;
-        let shifted = now.saturating_add(offset * 60_000);
-        let (today, clock, yesterday, tomorrow): (String, String, String, String) = self.conn.query_row(
-            "SELECT date(?1/1000,'unixepoch'),time(?1/1000,'unixepoch'),date(?1/1000,'unixepoch','-1 day'),date(?1/1000,'unixepoch','+1 day')",
-            [shifted], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        let clock = self.device_time_context(persona, now)?;
+        let previous: Option<i64> = self.conn.query_row(&format!(
+            "SELECT created_at_ms FROM messages m JOIN conversation_personas c ON c.conversation_id=m.conversation_id
+             WHERE c.persona_id IN ({MEMBERS}) AND m.role='user' AND m.is_deleted=0 AND m.created_at_ms<=?2
+             ORDER BY m.created_at_ms DESC,m.created_lamport DESC LIMIT 1 OFFSET 1"
+        ), params![persona, now], |r| r.get(0)).optional()?.flatten();
+        let last_share: Option<i64> = self.conn.query_row(
+            &format!("SELECT max(delivered_at_ms) FROM companion_proactive WHERE persona_id IN ({MEMBERS}) AND delivered_at_ms<=?2"),
+            params![persona,now], |r| r.get(0),
         )?;
-        let previous: Option<i64> = self.conn.query_row(&format!("SELECT created_at_ms FROM messages m JOIN conversation_personas c ON c.conversation_id=m.conversation_id WHERE c.persona_id IN ({MEMBERS}) AND m.role='user' AND m.is_deleted=0 AND m.created_at_ms<=?2 ORDER BY m.created_at_ms DESC,m.created_lamport DESC LIMIT 1 OFFSET 1"), params![persona, now], |r| r.get(0)).optional()?.flatten();
-        Ok(
-            json!({"today":today,"local_time":clock,"zone":zone,"utc_offset_minutes":offset,
-            "yesterday":yesterday,"tomorrow":tomorrow,"now_ms":now,
-            "minutes_since_previous_user_message":previous.map(|v| now.saturating_sub(v)/60000)}),
-        )
+        let last_event: Option<i64> = self.conn.query_row(
+            &format!("SELECT max(occurred_at_ms) FROM companion_life_events WHERE persona_id IN ({MEMBERS}) AND occurred_at_ms<=?2"),
+            params![persona,now], |r| r.get(0),
+        )?;
+        let minute = super::time::MINUTE_MS;
+        Ok(json!({
+            "today":clock.local_date,"local_time":clock.local_time,"zone":clock.zone,
+            "weekday":clock.weekday,"day_period":clock.day_period,"utc_offset_minutes":clock.utc_offset_minutes,
+            "yesterday":clock.yesterday,"tomorrow":clock.tomorrow,"now_ms":now,
+            "minutes_since_previous_user_message":previous.map(|at| now.saturating_sub(at)/minute),
+            "minutes_since_last_share":last_share.map(|at| now.saturating_sub(at)/minute),
+            "minutes_since_last_activity_event":last_event.map(|at| now.saturating_sub(at)/minute)
+        }))
     }
 
     pub(crate) fn record_memory_use(&self, id: &str, now: i64) -> Result<()> {

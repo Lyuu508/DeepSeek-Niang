@@ -34,6 +34,7 @@
     "allow-save-memory",
     "allow-delete-memory",
     "allow-companion-snapshot",
+    "allow-set-background-companion",
     "allow-save-companion-preferences",
     "allow-edit-companion-memory",
     "allow-resolve-memory-candidate",

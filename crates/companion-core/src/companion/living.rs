@@ -146,7 +146,7 @@ impl Store {
             [&self.device_id],
             |r| r.get(0),
         )?;
-        if platform != "windows" || !self.owns_life(p)? {
+        if !matches!(platform.as_str(), "windows" | "android") || !self.owns_life(p)? {
             return Err(Error::Untrusted);
         }
         Ok(())
@@ -175,6 +175,9 @@ impl Store {
     }
     pub fn control_life_task(&mut self, p: &str, id: &str, action: &str, now: i64) -> Result<()> {
         self.require_life_authority(p)?;
+        if matches!(action, "resume" | "retry") && self.is_virtually_asleep(p)? {
+            return Err(Error::Invalid("LIFE_WAITING_FOR_WAKE"));
+        }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -213,26 +216,101 @@ impl Store {
     }
     pub fn life_diary(&self, p: &str, day: i64) -> Result<Value> {
         crate::persona::owner_exists(&self.conn, p, &self.profile_id)?;
-        let offset = self.companion_preferences(p)?.timezone_offset_minutes;
-        let start = day
-            .checked_mul(super::intelligence::DAY_MS)
-            .and_then(|start| start.checked_sub(offset * 60_000))
-            .ok_or(Error::Invalid("life diary day"))?;
-        let end = start
-            .checked_add(super::intelligence::DAY_MS)
-            .ok_or(Error::Invalid("life diary day"))?;
-        let mut q=self.conn.prepare("SELECT id,description,occurred_at_ms,kind,activity_id FROM companion_life_events WHERE persona_id=?1 AND occurred_at_ms>=?2 AND occurred_at_ms<?3 ORDER BY occurred_at_ms,id LIMIT 200")?;
-        let events=q.query_map(params![p,start,end],|r|Ok(json!({"id":r.get::<_,String>(0)?,"text":r.get::<_,String>(1)?,"at_ms":r.get::<_,i64>(2)?,"kind":r.get::<_,String>(3)?,"source_id":r.get::<_,String>(4)?,"source_kind":"virtual_activity"})))?.collect::<std::result::Result<Vec<_>,_>>()?;
+        let zone = self.life_zone(p)?;
+        let (start, end) = zone
+            .day_span(day)
+            .map_err(|_| Error::Invalid("life diary day"))?;
+        let offset = zone.at(start)?.utc_offset_minutes;
+        let mut q = self.conn.prepare(&format!(
+            "SELECT e.id,e.description,e.occurred_at_ms,e.kind,e.activity_id
+             FROM companion_life_events e JOIN companion_activities a ON a.id=e.activity_id
+             WHERE e.persona_id IN ({MEMBERS}) AND e.occurred_at_ms>=?2 AND e.occurred_at_ms<?3
+               AND NOT(a.kind='wake' AND a.virtual_name='睡眠后的起床')
+             ORDER BY e.occurred_at_ms,e.id LIMIT 200"
+        ))?;
+        let mut events=q.query_map(params![p,start,end],|r|Ok(json!({"id":r.get::<_,String>(0)?,"text":r.get::<_,String>(1)?,"at_ms":r.get::<_,i64>(2)?,"kind":r.get::<_,String>(3)?,"source_id":r.get::<_,String>(4)?,"source_kind":"virtual_activity"})))?.collect::<std::result::Result<Vec<_>,_>>()?;
+        events.extend(self.sleep_timeline(p, start, end)?);
+        events.sort_by_key(|item| item["at_ms"].as_i64());
         let mut q=self.conn.prepare(&format!("SELECT m.id,m.content,m.created_at_ms FROM messages m JOIN conversation_personas c ON c.conversation_id=m.conversation_id WHERE c.persona_id IN ({MEMBERS}) AND m.role='user' AND m.is_deleted=0 AND m.created_at_ms>=?2 AND m.created_at_ms<?3 ORDER BY m.created_at_ms,m.id LIMIT 20"))?;
         let chats=q.query_map(params![p,start,end],|r|Ok(json!({"source_id":r.get::<_,String>(0)?,"text":excerpt(&r.get::<_,String>(1)?,100),"at_ms":r.get::<_,i64>(2)?,"source_kind":"recorded_chat","verified_external_knowledge":false})))?.collect::<std::result::Result<Vec<_>,_>>()?;
         let mut q=self.conn.prepare("SELECT id,mood,started_at_ms FROM companion_mood_events WHERE persona_id=?1 AND started_at_ms>=?2 AND started_at_ms<?3 ORDER BY started_at_ms LIMIT 100")?;
         let moods=q.query_map(params![p,start,end],|r|Ok(json!({"source_id":r.get::<_,String>(0)?,"mood":r.get::<_,String>(1)?,"at_ms":r.get::<_,i64>(2)?,"source_kind":"recorded_mood"})))?.collect::<std::result::Result<Vec<_>,_>>()?;
+        let timeline = self.life_timeline(p, start, end, &events, &chats)?;
         Ok(
-            json!({"day":day,"timezone_offset_minutes":offset,"events":events,"chats":chats,"moods":moods,"generator":"local_structured_rules","api_requests":0,"limit":200}),
+            json!({"day":day,"zone":zone.name(),"day_start_ms":start,"day_end_ms":end,"timezone_offset_minutes":offset,
+            "events":events,"timeline":timeline,"chats":chats,"moods":moods,"generator":"local_structured_rules","api_requests":0,"limit":200}),
         )
     }
+
+    fn life_timeline(
+        &self,
+        persona: &str,
+        start: i64,
+        end: i64,
+        events: &[Value],
+        chats: &[Value],
+    ) -> Result<Vec<Value>> {
+        let mut items = events.to_vec();
+        items.extend(chats.iter().map(|entry| {
+            json!({
+                "id":entry["source_id"],"source_id":entry["source_id"],"source_kind":"chat",
+                "kind":"chat","at_ms":entry["at_ms"],"text":entry["text"]
+            })
+        }));
+        for (table, selection) in [
+            (
+                "companion_diary",
+                "id,created_at_ms,title,'diary' FROM companion_diary WHERE deleted=0 AND",
+            ),
+            (
+                "companion_proactive",
+                "message_id,delivered_at_ms,content,'share' FROM companion_proactive WHERE state='delivered' AND",
+            ),
+            (
+                "companion_memory_meta",
+                "mm.memory_id,mm.created_at_ms,m.text,'memory' FROM companion_memory_meta mm JOIN memories m ON m.id=mm.memory_id WHERE mm.pinned=1 AND m.is_deleted=0 AND",
+            ),
+        ] {
+            let (owner, time) = match table {
+                "companion_proactive" => ("persona_id", "delivered_at_ms"),
+                "companion_memory_meta" => ("mm.persona_id", "mm.created_at_ms"),
+                _ => ("persona_id", "created_at_ms"),
+            };
+            let mut query = self.conn.prepare(&format!(
+                "SELECT {selection} {owner} IN ({MEMBERS}) AND {time}>=?2 AND {time}<?3 ORDER BY 2,1 LIMIT 64"
+            ))?;
+            let rows = query.query_map(params![persona,start,end], |row| {
+                let id = row.get::<_,String>(0)?;
+                let kind = row.get::<_,String>(3)?;
+                Ok(json!({"id":format!("{kind}/{id}"),"source_id":id,"source_kind":kind,
+                    "kind":kind,"at_ms":row.get::<_,i64>(1)?,"text":excerpt(&row.get::<_,String>(2)?,180)}))
+            })?;
+            items.extend(rows.collect::<std::result::Result<Vec<_>, _>>()?);
+        }
+        let mut videos = self.conn.prepare(&format!(
+            "SELECT q.id,p.updated_at_ms,s.title FROM task_queue q JOIN video_progress p ON p.task_id=q.id
+             JOIN video_tasks t ON t.id=q.id JOIN video_sources s ON s.id=t.source_id
+             WHERE q.persona_id IN ({MEMBERS}) AND q.state='completed' AND p.updated_at_ms>=?2 AND p.updated_at_ms<?3
+             ORDER BY p.updated_at_ms,q.id LIMIT 32"
+        ))?;
+        let found=videos.query_map(params![persona,start,end], |row| {
+            let id = row.get::<_,String>(0)?;
+            Ok(json!({"id":format!("video/{id}"),"source_id":id,"source_kind":"tool","kind":"video",
+                "at_ms":row.get::<_,i64>(1)?,"text":format!("已分析记录中的视频片段 · {}",excerpt(&row.get::<_,String>(2)?,120))}))
+        })?;
+        items.extend(found.collect::<std::result::Result<Vec<_>, _>>()?);
+        if let Some((id, at, label)) =
+            super::diary::cloud_video_timeline_source(&self.conn, persona)?
+            && (start..end).contains(&at)
+        {
+            items.push(json!({"id":format!("video/{id}"),"source_id":id,"source_kind":"tool","kind":"video","at_ms":at,"text":label}));
+        }
+        items.sort_by_key(|item| item["at_ms"].as_i64());
+        items.truncate(200);
+        Ok(items)
+    }
     pub fn life_usage_window(&self, p: &str, start: i64, end: i64) -> Result<Value> {
-        let mut q=self.conn.prepare("SELECT CASE WHEN u.activity='diary' THEN 'diary' WHEN s.source_diary_id IS NOT NULL THEN 'diary_share' WHEN s.source_memory_id IS NOT NULL THEN 'memory_recall' ELSE coalesce(a.kind,'proactive') END,count(*),sum(u.usage_state='measured'),coalesce(sum(u.input_tokens),0),coalesce(sum(u.output_tokens),0),sum(u.cost_micros),count(u.cost_micros) FROM api_usage_records u LEFT JOIN task_queue t ON t.id=u.task_id LEFT JOIN companion_proactive s ON t.dedupe_key='proactive/'||s.id LEFT JOIN companion_life_events e ON e.id=s.source_life_event_id LEFT JOIN companion_activities a ON a.id=e.activity_id WHERE u.persona_id=?1 AND u.purpose='life' AND u.created_at_ms>=?2 AND u.created_at_ms<?3 GROUP BY 1")?;
+        let mut q=self.conn.prepare("SELECT CASE WHEN u.activity='diary' THEN 'diary' WHEN t.kind='companion_life_decision' THEN 'life_decision' WHEN s.source_diary_id IS NOT NULL THEN 'diary_share' WHEN s.source_memory_id IS NOT NULL THEN 'memory_recall' ELSE coalesce(a.kind,'proactive') END,count(*),sum(u.usage_state='measured'),coalesce(sum(u.input_tokens),0),coalesce(sum(u.output_tokens),0),sum(u.cost_micros),count(u.cost_micros) FROM api_usage_records u LEFT JOIN task_queue t ON t.id=u.task_id LEFT JOIN companion_proactive s ON t.dedupe_key='proactive/'||s.id LEFT JOIN companion_life_events e ON e.id=s.source_life_event_id LEFT JOIN companion_activities a ON a.id=e.activity_id WHERE u.persona_id=?1 AND u.purpose='life' AND u.created_at_ms>=?2 AND u.created_at_ms<?3 GROUP BY 1")?;
         let rows=q.query_map(params![p,start,end],|r|Ok(json!({"activity":r.get::<_,String>(0)?,"requests":r.get::<_,i64>(1)?,"measured_requests":r.get::<_,i64>(2)?,"prompt_tokens":r.get::<_,i64>(3)?,"completion_tokens":r.get::<_,i64>(4)?,"cost_micros":r.get::<_,Option<i64>>(5)?,"priced_requests":r.get::<_,i64>(6)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;
         Ok(
             json!({"start_ms":start,"end_ms":end,"by_activity":rows,"currency":"unknown_without_price_snapshot","local_rule_tokens":0}),
@@ -245,8 +323,9 @@ impl Store {
         let online = host
             .as_ref()
             .is_some_and(|h| life::heartbeat_is_fresh(now, h.1));
-        let current:Option<Value>=self.conn.query_row("SELECT a.id,a.kind,a.state,a.started_at_ms,a.scheduled_end_at_ms,a.updated_at_ms,a.elapsed_ms,a.progress_milli,a.task_id,a.plan_id,t.last_error FROM companion_activities a LEFT JOIN task_queue t ON t.id=a.task_id WHERE a.persona_id=?1 ORDER BY a.started_at_ms DESC,a.id DESC LIMIT 1",[p],|r|{let kind=r.get::<_,String>(1)?;Ok(json!({"id":r.get::<_,String>(0)?,"kind":kind,"label":format!("虚拟{}",life::activity_label(&kind)),"state":r.get::<_,String>(2)?,"started_at_ms":r.get::<_,i64>(3)?,"scheduled_end_at_ms":r.get::<_,i64>(4)?,"updated_at_ms":r.get::<_,i64>(5)?,"elapsed_ms":r.get::<_,i64>(6)?,"progress_milli":r.get::<_,i64>(7)?,"task_id":r.get::<_,Option<String>>(8)?,"plan_id":r.get::<_,Option<String>>(9)?,"error_code":r.get::<_,Option<String>>(10)?,"execution_kind":"virtual"}))}).optional()?;
-        let day = (now + prefs.timezone_offset_minutes * 60000).div_euclid(86400000);
+        let current:Option<Value>=self.conn.query_row("SELECT a.id,a.kind,a.state,a.started_at_ms,a.scheduled_end_at_ms,a.updated_at_ms,a.elapsed_ms,a.progress_milli,a.task_id,a.plan_id,t.last_error,a.virtual_name FROM companion_activities a LEFT JOIN task_queue t ON t.id=a.task_id WHERE a.persona_id=?1 ORDER BY a.started_at_ms DESC,a.id DESC LIMIT 1",[p],|r|{let kind=r.get::<_,String>(1)?;let title=r.get::<_,String>(11)?;Ok(json!({"id":r.get::<_,String>(0)?,"kind":kind,"label":format!("虚拟{}",if title.is_empty(){life::activity_label(&kind)}else{&title}),"state":r.get::<_,String>(2)?,"started_at_ms":r.get::<_,i64>(3)?,"scheduled_end_at_ms":r.get::<_,i64>(4)?,"updated_at_ms":r.get::<_,i64>(5)?,"elapsed_ms":r.get::<_,i64>(6)?,"progress_milli":r.get::<_,i64>(7)?,"task_id":r.get::<_,Option<String>>(8)?,"plan_id":r.get::<_,Option<String>>(9)?,"error_code":r.get::<_,Option<String>>(10)?,"execution_kind":"virtual"}))}).optional()?;
+        let rhythm = self.rhythm_snapshot(p, now)?;
+        let day = self.life_zone(p)?.at(now)?.day;
         let diary = self.life_diary(p, day)?;
         let events=diary["events"].as_array().unwrap().iter().rev().map(|e|json!({"id":e["id"],"description":e["text"],"occurred_at_ms":e["at_ms"],"kind":e["kind"]})).collect::<Vec<_>>();
         let mut q=self.conn.prepare("SELECT p.id,p.content,p.state,p.created_at_ms,p.delivered_at_ms,p.message_id,p.source_life_event_id,r.read_at_ms,r.notification_state,p.source_memory_id,p.intent,p.source_diary_id FROM companion_proactive p LEFT JOIN companion_receipts r ON r.proactive_id=p.id AND r.device_id=?2 WHERE p.persona_id=?1 ORDER BY p.created_at_ms DESC,p.id LIMIT 20")?;
@@ -256,7 +335,7 @@ impl Store {
         let mut q=self.conn.prepare("SELECT i.id,i.topic,coalesce(o.weight_milli,i.weight_milli),i.evidence_json,o.weight_milli IS NOT NULL FROM character_interests i LEFT JOIN companion_interest_overrides o ON o.interest_id=i.id WHERE i.persona_id=?1 ORDER BY 3 DESC,i.id LIMIT 30")?;
         let interests=q.query_map([p],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?.split(" · ").next().unwrap_or("").to_owned(),"strength":r.get::<_,i64>(2)?,"customized":r.get::<_,bool>(4)?,"history":serde_json::from_str::<Value>(&r.get::<_,String>(3)?).unwrap_or(json!([]))})))?.collect::<std::result::Result<Vec<_>,_>>()?;
         Ok(
-            json!({"host_device_id":host.as_ref().map(|h|&h.0),"heartbeat_at_ms":host.as_ref().map(|h|h.1),"host_online":online,"can_control":self.require_life_authority(p).is_ok(),"current":current,"next_activity":host.as_ref().map(|h|&h.2),"today_events":events,"completed_today":events.iter().filter(|e|e["kind"]=="completed").count(),"proactive_messages":proactive,"plans":plans,"interests":interests,"diary":diary,"day_start_ms":day*86400000-prefs.timezone_offset_minutes*60000,"execution_kind":"virtual","external_media_executed":false,"offline_notice":if online{"仅计入应用运行期间的虚拟进度"}else{"执行设备离线或状态已过期；虚拟日程暂停，未执行网络任务"},"effective_interval_minutes":life::proactive_limits(&prefs,&self.bond_snapshot(p)?.stage).0,"effective_daily_limit":life::proactive_limits(&prefs,&self.bond_snapshot(p)?.stage).1,"daily_cost":self.life_usage_window(p,now-86400000,now+1)?}),
+            json!({"host_device_id":host.as_ref().map(|h|&h.0),"heartbeat_at_ms":host.as_ref().map(|h|h.1),"host_online":online,"can_control":self.require_life_authority(p).is_ok(),"current":current,"next_activity":host.as_ref().map(|h|&h.2),"today_events":events,"completed_today":events.iter().filter(|e|e["kind"]=="completed").count(),"rhythm":rhythm,"proactive_messages":proactive,"plans":plans,"interests":interests,"diary":diary,"day_start_ms":diary["day_start_ms"],"execution_kind":"virtual","external_media_executed":false,"offline_notice":if online{"以执行节点保存的虚拟状态为准"}else{"执行节点离线或状态过期，显示最后同步记录"},"effective_interval_minutes":life::proactive_limits(&prefs,&self.bond_snapshot(p)?.stage).0,"effective_daily_limit":life::proactive_limits(&prefs,&self.bond_snapshot(p)?.stage).1,"daily_cost":self.life_usage_window(p,now-86400000,now+1)?}),
         )
     }
     pub fn claim_share_notification(&mut self, p: &str, id: &str, now: i64) -> Result<bool> {
@@ -264,7 +343,7 @@ impl Store {
         if !prefs.notifications_enabled
             || !prefs.proactive_enabled
             || prefs.proactive_mode == "off"
-            || life::quiet(now, &prefs)
+            || life::quiet_at_minute(self.life_zone(p)?.at(now)?.local_minute, &prefs)
         {
             return Ok(false);
         }
@@ -347,7 +426,7 @@ impl Store {
                 )
             } else {
                 let description = description.unwrap_or_default();
-                let mut evidence = json!({"activity":description,"execution_kind":"virtual","relationship":relationship.stage,"mood":mood.kind,"verified_network_access":false});
+                let mut evidence = json!({"activity":description,"execution_kind":"virtual","relationship":relationship.stage,"mood":mood.kind,"time":self.time_evidence(p,now)?,"recent_sleep":self.sleep_evidence(p,now,2)?,"verified_network_access":false});
                 if prefs.memory_context {
                     evidence["related_memories"] = serde_json::to_value(
                         self.retrieve_companion_memories(p, &description, 2, 500)?,

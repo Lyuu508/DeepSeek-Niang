@@ -8,7 +8,7 @@ import unittest
 import uuid
 
 from test_build_policy import ROOT, module
-from upgrade_database import seed, verify
+from upgrade_database import SCHEMA, seed, verify
 
 
 def create_fixture(path):
@@ -38,7 +38,7 @@ class UpgradeFixture(unittest.TestCase):
             snapshot = seed(source)
             verify(source, snapshot)
             restore = module('restore_snapshot')
-            self.assertEqual(restore.recover(source, recovered), 12)
+            self.assertEqual(restore.recover(source, recovered), SCHEMA)
             verify(recovered, snapshot)
             with self.assertRaises(FileExistsError):
                 restore.recover(source, recovered)

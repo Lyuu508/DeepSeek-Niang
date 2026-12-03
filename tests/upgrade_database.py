@@ -8,6 +8,8 @@ import sys
 import time
 import uuid
 
+SCHEMA = len(list((Path(__file__).resolve().parents[1] / "db" / "migrations").glob("*.sql")))
+
 
 def open_fixture(database):
     assert database.is_file(), 'Native app did not create its SQLite database'
@@ -19,7 +21,7 @@ def open_fixture(database):
 def integrity(conn):
     assert conn.execute('PRAGMA quick_check').fetchall() == [('ok',)]
     assert not conn.execute('PRAGMA foreign_key_check').fetchall()
-    assert conn.execute('PRAGMA user_version').fetchone() == (12,)
+    return conn.execute('PRAGMA user_version').fetchone()[0]
 
 
 def seed(database):
@@ -28,7 +30,8 @@ def seed(database):
     message, memory, diary = (str(uuid.uuid4()) for _ in range(3))
     now = time.time_ns() // 1_000_000
     with closing(open_fixture(database)) as conn:
-        integrity(conn)
+        source_schema = integrity(conn)
+        assert source_schema >= 12, 'Predecessor must contain the diary schema'
         with conn:
             persona, profile, chat = conn.execute(
                 'SELECT id,profile_id,main_conversation_id FROM personas WHERE is_builtin=1'
@@ -89,12 +92,14 @@ def seed(database):
         # The app is stopped. Fixture transfer needs a complete single file.
         assert conn.execute('PRAGMA journal_mode=DELETE').fetchone() == ('delete',)
     return {'token': token, 'persona': persona, 'profile': profile, 'device': device,
-            'message': message, 'memory': memory, 'diary': diary}
+            'message': message, 'memory': memory, 'diary': diary, 'schema_before': source_schema}
 
 
 def verify(database, record):
     with closing(open_fixture(database)) as conn:
-        integrity(conn)
+        destination_schema = integrity(conn)
+        assert destination_schema == SCHEMA, (destination_schema, SCHEMA)
+        assert destination_schema >= record['schema_before']
         label = record['token']
         assert conn.execute('SELECT profile_id,name FROM personas WHERE id=?',
                             (record['persona'],)).fetchone() == (record['profile'], f'Upgrade profile {label}')
@@ -107,6 +112,7 @@ def verify(database, record):
         assert conn.execute('SELECT persona_id,source_id,title FROM companion_diary WHERE id=? AND deleted=0',
                             (record['diary'],)).fetchone() == (
                                 record['persona'], record['message'], f'Existing diary {label}')
+    return destination_schema
 
 
 if __name__ == '__main__':
@@ -115,6 +121,6 @@ if __name__ == '__main__':
     if mode == 'seed':
         record.write_text(json.dumps(seed(database)), encoding='utf-8')
     elif mode == 'verify':
-        verify(database, json.loads(record.read_text(encoding='utf-8')))
+        print(verify(database, json.loads(record.read_text(encoding='utf-8'))))
     else:
         raise SystemExit('Expected seed or verify')

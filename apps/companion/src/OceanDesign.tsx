@@ -94,6 +94,8 @@ export function dismissDialog(dialog: HTMLDialogElement | null, close: () => voi
 
 export function moodArt(snapshot: CompanionSnapshot | null): CharacterArt {
   const life = snapshot?.life;
+  if (life?.host_online && life.rhythm?.phase === 'sleeping') return 'sleeping';
+  if (life?.host_online && life.rhythm?.phase === 'briefly_awake') return 'sleepy';
   if (life?.host_online && life.current?.state === 'running' && ['rest', 'sleep'].includes(life.current.kind)) return 'sleeping';
   switch (snapshot?.mood.kind) {
     case 'happy': case 'excited': return 'happy';

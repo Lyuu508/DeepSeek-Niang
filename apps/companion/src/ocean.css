@@ -283,3 +283,26 @@
   .app :is(.persona-tile,.plugin-card,.settings-card) { transition: box-shadow var(--motion-quick); }
   .app :is(.persona-tile,.plugin-card):hover { box-shadow: var(--shadow), 0 0 0 1px var(--focus); }
 }
+
+.app .rhythm-card { min-width: 0; display: grid; gap: 0.75rem; }
+.app .rhythm-card[data-scene="day"] { background: linear-gradient(145deg,var(--surface),var(--soft)); }
+.app .rhythm-card[data-scene="evening"] { background: linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--theme-lavender) 20%,var(--surface))); }
+.app .rhythm-card[data-scene="night"] { background: linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--blue) 20%,var(--surface))); }
+.app .rhythm-compact { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.app .rhythm-header { display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; }
+.app .rhythm-header h2 { font-size: 1rem; margin: 0; }
+.app .rhythm-header time { color: var(--muted); font-size: 0.82rem; }
+.app .rhythm-header .badge { margin-inline-start: auto; }
+.app .rhythm-icon { display: grid; flex: 0 0 auto; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; background: var(--soft); color: var(--blue); }
+.app .rhythm-summary { margin: 0; }
+.app .rhythm-meters { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 0.45rem; }
+.app .rhythm-meters span { display: block; font-size: 0.82rem; }
+.app .rhythm-meters progress { width: 100%; height: 0.48rem; accent-color: var(--blue); }
+.app .rhythm-history { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0.55rem; margin: 0; }
+.app .rhythm-history dt { color: var(--muted); font-size: 0.82rem; }
+.app .rhythm-history dd { margin: 0; overflow-wrap: anywhere; }
+.app .life-date-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block: 0.65rem; }
+.app .life-timeline { list-style: none; padding-inline-start: 0.8rem; border-inline-start: 2px solid var(--line); }
+.app .life-timeline details { margin: 0.45rem 0 0.7rem; padding: 0.6rem; border-radius: var(--radius-card); background: var(--soft); }
+.app .life-timeline summary { cursor: pointer; overflow-wrap: anywhere; }
+.app .life-timeline .badge { margin-inline-end: 0.45rem; }

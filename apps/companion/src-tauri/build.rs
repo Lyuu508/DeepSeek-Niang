@@ -25,6 +25,7 @@ fn main() {
         "save_memory",
         "delete_memory",
         "companion_snapshot",
+        "set_background_companion",
         "save_companion_preferences",
         "edit_companion_memory",
         "resolve_memory_candidate",

@@ -1201,3 +1201,60 @@ async fn a_standalone_android_diary_uses_its_foreground_signal() {
         "夏天的雨声"
     );
 }
+
+#[tokio::test]
+async fn standalone_phone_dispatches_one_metered_life_decision_and_persists_its_virtual_activity() {
+    use companion_core::companion::CompanionPreferences;
+
+    let plan = success(
+        r#"{"action":"activity","kind":"create","title":"为虚拟书房画鲸鱼书签","minutes":25}"#,
+    );
+    let (endpoint, requests, server) = server(vec![plan]).await;
+    let (service, _) = service(endpoint);
+    let now = companion_core::chat::now_ms();
+    let persona = {
+        let mut store = service.store.lock().unwrap();
+        store.set_device_platform("android").unwrap();
+        let persona = store.active_persona_id().unwrap();
+        store
+            .save_companion_preferences(
+                &persona,
+                &CompanionPreferences {
+                    life_model_enabled: true,
+                    proactive_token_budget: 16000,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        persona
+    };
+    service.life_tick_delayed(now, 10_000, true).await.unwrap();
+    for tick in 1..=3 {
+        service
+            .life_tick_delayed(now + 30_000 * tick, 10_000 + 30_000 * tick, true)
+            .await
+            .unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(4), server)
+        .await
+        .expect("Expected one provider request")
+        .unwrap();
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body["response_format"]["type"], "json_object");
+    let store = service.store.lock().unwrap();
+    let snapshot = store.life_snapshot(&persona, now + 90_000).unwrap();
+    assert!(
+        snapshot["current"]["label"]
+            .as_str()
+            .unwrap()
+            .contains("鲸鱼书签")
+    );
+    assert_eq!(snapshot["current"]["execution_kind"], "virtual");
+    assert_eq!(
+        snapshot["daily_cost"]["by_activity"][0]["activity"],
+        "life_decision"
+    );
+    assert_eq!(snapshot["daily_cost"]["by_activity"][0]["requests"], 1);
+    assert_eq!(snapshot["daily_cost"]["by_activity"][0]["prompt_tokens"], 9);
+}

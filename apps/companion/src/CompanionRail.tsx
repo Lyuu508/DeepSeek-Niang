@@ -1,11 +1,12 @@
+import {RhythmCard,rhythmLabel} from './RhythmCard';
 import { Art, Icon } from './OceanDesign';
 import {useState,type ReactNode} from 'react';
-import type {Bootstrap,CompanionSnapshot,ChatFailure} from '@deepseek/contracts';
+import type {Bootstrap,CompanionSnapshot,ChatFailure,LifeTimelineEvent} from '@deepseek/contracts';
 import {Avatar} from './Avatar';
 import {CompanionPanel} from './CompanionPanel';
 import {BondDimensions,MoodDisplay,relationLevel} from './RelationshipDisplay';
 
-export function CompanionRail({boot,data,onRefresh,onError,onMemories,settingsContent}:{boot:Bootstrap|null;data:CompanionSnapshot|null;onRefresh:()=>Promise<void>;onError:(e:ChatFailure|null)=>void;onMemories:()=>void;settingsContent:ReactNode}){
+export function CompanionRail({boot,data,onRefresh,onError,onMemories,onLifeSource,settingsContent}:{boot:Bootstrap|null;data:CompanionSnapshot|null;onRefresh:()=>Promise<void>;onError:(e:ChatFailure|null)=>void;onMemories:()=>void;onLifeSource?:(entry:LifeTimelineEvent)=>void;settingsContent:ReactNode}){
  const [mode,setMode]=useState<'status'|'companion'|'chat'>('status');
  const persona=boot?.personas.find(p=>p.id===boot.active_persona_id);
  const living=data?.life.host_online&&data.life.current?.state==='running';
@@ -29,9 +30,10 @@ export function CompanionRail({boot,data,onRefresh,onError,onMemories,settingsCo
       {recent && <p><time dateTime={new Date(recent.occurred_at_ms).toISOString()}>{new Date(recent.occurred_at_ms).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</time> · {recent.description}</p>}
     </div>}
     <BondDimensions bond={data?.relationship}/>
-    <div className="relation-meta"><span>称呼你 · {boot?.settings.user_title??'主人'}</span><span>{living?data?.life.current?.label:'等待电脑主机'}</span></div>
+    <div className="relation-meta"><span>称呼你 · {boot?.settings.user_title??'主人'}</span><span>{living?data?.life.current?.label:rhythmLabel(data?.life.rhythm)}</span></div>
+    {data&&<RhythmCard life={data.life} compact/>}
    </div><button className="quiet-button rail-memory" onClick={onMemories}><Icon name="book"/><span>记忆与上下文</span><small>{boot?.persona_summary.memory_count??0} 条</small><Icon name="arrow"/></button>
-   <div className="usage-card"><h3>当前人格实际 Token</h3><div className="usage-count">{boot?.usage.requests??'—'}<small>次生成</small></div><div className="detail-row"><span>输入</span><strong>{boot?.usage.prompt_tokens.toLocaleString()??'—'}</strong></div><div className="detail-row"><span>输出</span><strong>{boot?.usage.completion_tokens.toLocaleString()??'—'}</strong></div><small>提供商未返回的用量仍记为未知。虚拟视频/音乐不代表真实播放或理解。</small><button className="quiet-button" onClick={()=>setMode('chat')}>调整聊天与上下文 <span>↗</span></button></div></>:mode==='companion'?<CompanionPanel key={boot?.active_persona_id} compact data={data} persona={persona} onRefresh={onRefresh} onError={onError} onMemories={onMemories}/>:settingsContent}
+   <div className="usage-card"><h3>当前人格实际 Token</h3><div className="usage-count">{boot?.usage.requests??'—'}<small>次生成</small></div><div className="detail-row"><span>输入</span><strong>{boot?.usage.prompt_tokens.toLocaleString()??'—'}</strong></div><div className="detail-row"><span>输出</span><strong>{boot?.usage.completion_tokens.toLocaleString()??'—'}</strong></div><small>提供商未返回的用量仍记为未知。虚拟视频/音乐不代表真实播放或理解。</small><button className="quiet-button" onClick={()=>setMode('chat')}>调整聊天与上下文 <span>↗</span></button></div></>:mode==='companion'?<CompanionPanel key={boot?.active_persona_id} compact data={data} persona={persona} onRefresh={onRefresh} onError={onError} onMemories={onMemories} onLifeSource={onLifeSource}/>:settingsContent}
   </div>
  </section>;
 }

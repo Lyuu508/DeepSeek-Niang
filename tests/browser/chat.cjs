@@ -171,13 +171,13 @@ async function configure(page){await settings(page);await setting(page,'API 配�
   await page.getByLabel('开启主动消息',{exact:true}).check();await page.getByLabel('主动消息最小间隔').fill('180');await page.getByLabel('主动消息每日上限').fill('1');
   await page.getByRole('button',{name:'保存陪伴设置',exact:true}).click();await page.getByText('陪伴设置已保存，配对设备同步后生效。',{exact:true}).waitFor();
   await chat(page);await page.getByRole('navigation',{name:'人格侧栏功能'}).getByRole('button',{name:'关系与日常',exact:true}).click();assert(await page.getByLabel('开启主动消息',{exact:true}).isChecked());
-  assert.equal(await page.getByLabel('主动消息每日上限').inputValue(),'1');assert.match(await page.locator('.companion-content').innerText(),/此处展示角色的虚拟日程/);
+  assert.equal(await page.getByLabel('主动消息每日上限').inputValue(),'1');assert.match(await page.locator('.companion-content').innerText(),/活动与进度来自已保存的记录/);
   await page.locator('.page-scroll').evaluate(el=>{el.scrollTop=0;});await page.screenshot({path:path.join(artifact,'phase3-companion-desktop-ui-fixture.png'),animations:'disabled'});
  });
  await check('stage4 life panels keep evidence and offline state visible',async()=>{
   assert(await page.getByRole('heading',{name:'正在做什么',exact:true}).isVisible());
-  assert.match(await page.locator('.life-center').innerText(),/虚拟日程|虚拟安排/);
-  assert(await page.getByLabel('浏览日记日期').isVisible());
+  assert(await page.locator('.life-center').getByText('状态过期或离线',{exact:true}).isVisible());
+  assert(await page.getByLabel('生活时间轴日期').isVisible());
  });
  await check('stage4 proactive model costs require a separate explicit opt in',async()=>{
   assert.equal(await page.getByLabel('模型生成主动分享',{exact:true}).isChecked(),false);
@@ -192,7 +192,7 @@ async function configure(page){await settings(page);await setting(page,'API 配�
   await page.getByLabel('生活计划名称').fill('UI模拟三天计划');await page.getByLabel('生活计划天数').fill('3');await page.getByRole('button',{name:'创建多日计划',exact:true}).click();await page.getByText('UI模拟三天计划',{exact:true}).waitFor();assert.match(await page.locator('.life-center').innerText(),/已完成 0\/3 步/);
  });
  await check('stage4 diary date navigation is usable without inventing records',async()=>{
-  await page.getByLabel('浏览日记日期').fill('2026-11-15');
+  await page.getByLabel('生活时间轴日期').fill('2026-11-15');
   assert.match(await page.locator('.life-center').innerText(),/这一天还没有记录|尚无日记记录/);
  });
  await check('memory editor retains the record and exposes importance privacy and provenance',async()=>{
@@ -281,6 +281,30 @@ async function configure(page){await settings(page);await setting(page,'API 配�
    await story.getByRole('button',{name:'查看来源聊天',exact:true}).click();
    const target=surface.locator(`[data-message-id="${group}"][data-source-highlight="true"]`);
    await target.waitFor();assert(await target.evaluate(el=>document.activeElement===el));
+  }
+ });
+ await check('virtual sleep and the date timeline render on desktop and mobile UI fixtures',async()=>{
+  for(const [surface,display] of [[page,'desktop'],[phone,'android']]){
+   await surface.goto(base+'/?test=mock&scenario=rhythm',{waitUntil:'networkidle'});
+   if(display==='android'){
+    await menu(surface);
+    await surface.getByRole('button',{name:'关系与日常',exact:true}).click();
+   }else{
+    await surface.getByRole('navigation',{name:'人格侧栏功能'}).getByRole('button',{name:'关系与日常',exact:true}).click();
+   }
+   const rhythm=surface.getByRole('region',{name:'虚拟生物钟',exact:true});
+   await rhythm.getByRole('heading',{name:'虚拟睡眠',exact:true}).waitFor();
+   assert.match(await rhythm.innerText(),/13:10/);
+   await rhythm.scrollIntoViewIfNeeded();
+   await surface.screenshot({path:path.join(artifact,`life-rhythm-${display}-ui-fixture.png`),animations:'disabled'});
+   const timeline=surface.getByRole('region',{name:'生活时间轴',exact:true});
+   await timeline.getByRole('button',{name:'昨天',exact:true}).click();
+   await timeline.getByText('这一天还没有记录。',{exact:true}).waitFor();
+   await timeline.getByRole('button',{name:'今天',exact:true}).click();
+   await timeline.locator('summary').filter({hasText:'UI 夹具 · 进入虚拟睡眠'}).waitFor();
+   assert(await surface.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   await timeline.scrollIntoViewIfNeeded();
+   await surface.screenshot({path:path.join(artifact,`life-timeline-${display}-ui-fixture.png`),animations:'disabled'});
   }
  });
  fs.writeFileSync(path.join(artifact,'results.json'),JSON.stringify({scope:'Explicit UI Mock; no real API, SQLite, file migration or OS credentials; camera lifecycle uses a synthetic browser stream',passed:checks.length,checks,browser:browser.version()},null,2)+'\n');console.log(JSON.stringify({scope:'explicit UI Mock',passed:checks.length,checks}));

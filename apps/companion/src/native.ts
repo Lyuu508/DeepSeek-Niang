@@ -36,6 +36,10 @@ export function rememberDeviceClock(): Promise<void> {
  return call('remember_device_clock', {offsetMinutes:-new Date().getTimezoneOffset(), zoneName:Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'});
 }
 
+export function setBackgroundCompanion(enabled:boolean): Promise<void> {
+ return call('set_background_companion', {enabled});
+}
+
 export function searchManagedMemories(personaId: string, search: string): Promise<ManagedMemory[]> {
  return call('search_managed_memories', {personaId, search});
 }
@@ -55,7 +59,7 @@ const nativeApi:RuntimeAPI={
  lifeDiary:(personaId,day)=>call('life_diary',{personaId,day}),
  shareReceipt:(personaId,id,read,notification)=>call('share_receipt',{personaId,id,read,notification}),
  claimNotification:(personaId,id)=>call('claim_share_notification',{personaId,id}),
- companion:personaId=>call('companion_snapshot',{personaId,appVisible:document.visibilityState==='visible'}),
+ companion:personaId=>call('companion_snapshot',{personaId}),
  saveCompanionPreferences:(personaId,preferences)=>call('save_companion_preferences',{personaId,preferences}),
  editMemory:(personaId,edit)=>call('edit_companion_memory',{personaId,edit}),
  collectSharedMemory:(personaId,messageId)=>call('collect_shared_memory',{personaId,messageId}),

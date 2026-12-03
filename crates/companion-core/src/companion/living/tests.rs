@@ -66,7 +66,18 @@ fn three_day_plan_continues_without_reset_and_makes_one_important_memory() {
         let now = 1000000 + day * (86400000 + 60000);
         if day > 0 {
             let t = current_task(&s, &p, now);
-            s.control_life_task(&p, &t, "cancel", now - 30000).unwrap();
+            if matches!(
+                s.task_state(&t).unwrap().as_str(),
+                "queued" | "running" | "paused"
+            ) {
+                s.control_life_task(&p, &t, "cancel", now - 30000).unwrap();
+            }
+            // A planned night may elapse between two consecutive plan days.
+            // Reopen the clock before the due task begins.
+            let rhythm = s.rhythm_snapshot(&p, now).unwrap();
+            if let Some(wake) = rhythm["active_sleep"]["expected_end_at_ms"].as_i64() {
+                assert!(wake < now);
+            }
         }
         step(&mut s, now);
         let n: i64 = s
@@ -224,7 +235,7 @@ fn restart_recovers_original_activity_without_counting_offline_time() {
     let _ = std::fs::remove_file(path);
 }
 #[test]
-fn stale_host_is_explicit_on_android_and_no_local_executor_runs() {
+fn disabled_runner_keeps_local_android_checkpoints_without_advancing() {
     let (mut s, p) = setup();
     s.advance_life_at(1000000, 0, true).unwrap();
     let task = current_task(&s, &p, 1000000);
@@ -232,10 +243,13 @@ fn stale_host_is_explicit_on_android_and_no_local_executor_runs() {
     s.advance_life_at(9000000, 0, false).unwrap();
     let v = s.life_snapshot(&p, 9000000).unwrap();
     assert_eq!(v["host_online"], false);
-    assert_eq!(v["can_control"], false);
+    assert_eq!(v["can_control"], true);
     assert_eq!(s.task_state(&task).unwrap(), "queued");
     assert_eq!(v["external_media_executed"], false);
     assert!(s.control_life_task(&p, &task, "resume", 9000000).is_err());
+    s.advance_life_at(9000000, 0, true).unwrap();
+    s.advance_life_at(9060000, 60000, true).unwrap();
+    assert_eq!(s.task_state(&task).unwrap(), "running");
 }
 #[test]
 fn cross_midnight_and_timezone_are_explicit_but_do_not_reset_rolling_quota() {
@@ -794,7 +808,12 @@ fn schema11_journal_upgrade_preserves_outstanding_share_receipts_and_backup() {
     let backup = std::fs::read_dir(dir.path())
         .unwrap()
         .filter_map(|entry| entry.ok())
-        .find(|entry| entry.file_name().to_string_lossy().contains("pre-v12-"))
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains(&format!("pre-v{}-", crate::storage::SCHEMA_VERSION))
+        })
         .unwrap()
         .path();
     let backup = rusqlite::Connection::open(backup).unwrap();

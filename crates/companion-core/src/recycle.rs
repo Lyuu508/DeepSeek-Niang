@@ -186,7 +186,7 @@ fn pause(db: &Connection, id: &str) -> Result<()> {
         [id],
     )?;
     db.execute(
-        "UPDATE task_queue SET state=CASE WHEN state='running' AND kind='companion_proactive' THEN 'uncertain' ELSE 'paused' END,
+        "UPDATE task_queue SET state=CASE WHEN state='running' AND kind IN ('companion_proactive','companion_life_decision') THEN 'uncertain' ELSE 'paused' END,
            fence=fence+1,lease_boot_id=NULL,lease_until_tick=NULL,last_error='PERSONA_TRASHED'
          WHERE persona_id=?1 AND state IN ('queued','running')", [id],
     )?;
@@ -375,6 +375,8 @@ const CLEANUP: &[(&str, &str)] = &[
     ("companion_memory_candidates", "persona_id=?1"),
     ("companion_life_events", "persona_id=?1"),
     ("companion_activities", "persona_id=?1"),
+    ("companion_sleep", "persona_id=?1"),
+    ("companion_rhythm", "persona_id=?1"),
     ("companion_hosts", "persona_id=?1"),
     ("companion_preferences", "persona_id=?1"),
     (

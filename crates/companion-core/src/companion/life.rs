@@ -19,6 +19,32 @@ type ActivityRow = (
     Option<String>,
 );
 
+pub(super) struct ActivitySpec {
+    pub id: String,
+    pub kind: String,
+    pub duration: i64,
+    pub plan_id: Option<String>,
+    pub name: String,
+}
+
+impl ActivitySpec {
+    pub(super) fn local(
+        persona: &str,
+        kind: String,
+        name: String,
+        duration: i64,
+        now: i64,
+    ) -> Self {
+        Self {
+            id: stable_id("virtual-activity", &format!("{persona}/{now}")),
+            kind,
+            duration,
+            plan_id: None,
+            name,
+        }
+    }
+}
+
 pub(crate) fn heartbeat_is_fresh(now: i64, heartbeat: i64) -> bool {
     now >= heartbeat && now.saturating_sub(heartbeat) <= 90_000
 }
@@ -40,22 +66,20 @@ pub fn activity_label(kind: &str) -> &'static str {
         _ => "等待主人",
     }
 }
-fn next_kind(kind: &str) -> &'static str {
-    match kind {
-        "wake" => "read",
-        "read" => "study",
-        "study" => "organize",
-        "organize" => "recall",
-        "recall" => "interest",
-        "interest" => "create",
-        "create" => "journal",
-        "journal" => "share",
-        "share" => "rest",
-        _ => "wake",
-    }
-}
 pub fn quiet(now: i64, p: &CompanionPreferences) -> bool {
-    let m = (now / 60000 + p.timezone_offset_minutes).rem_euclid(1440);
+    let m = super::time::CivilZone::new(
+        p.life_timezone.as_deref().unwrap_or(""),
+        p.timezone_offset_minutes,
+    )
+    .and_then(|zone| zone.at(now))
+    .map_or_else(
+        |_| (now.div_euclid(60000) + p.timezone_offset_minutes).rem_euclid(1440),
+        |time| time.local_minute,
+    );
+    quiet_at_minute(m, p)
+}
+
+pub(super) fn quiet_at_minute(m: i64, p: &CompanionPreferences) -> bool {
     let (a, b) = (p.quiet_start_minute, p.quiet_end_minute);
     a != b
         && if a < b {
@@ -63,6 +87,47 @@ pub fn quiet(now: i64, p: &CompanionPreferences) -> bool {
         } else {
             m >= a || m < b
         }
+}
+
+pub(super) fn record_wake_event(
+    db: &Connection,
+    persona: &str,
+    host: &str,
+    sleep: &str,
+    duration_ms: i64,
+    at: i64,
+    share: bool,
+) -> Result<()> {
+    let activity = stable_id("wake-activity", sleep);
+    db.execute(
+        "INSERT OR IGNORE INTO companion_activities(id,persona_id,host_device_id,kind,state,started_at_ms,scheduled_end_at_ms,ended_at_ms,updated_at_ms,duration_ms,progress_milli,virtual_name)
+         VALUES(?1,?2,?3,'wake','completed',?4,?4+30000,?4,?4,30000,1000,'睡眠后的起床')",
+        params![activity, persona, host, at],
+    )?;
+    let minutes = duration_ms / super::time::MINUTE_MS;
+    let description = format!(
+        "结束本次虚拟睡眠并起床，睡了{}小时{}分钟",
+        minutes / 60,
+        minutes % 60
+    );
+    let source = event(
+        db,
+        persona,
+        &activity,
+        host,
+        "completed",
+        &description,
+        at,
+        0,
+    )?;
+    if share {
+        db.execute(
+            "INSERT OR IGNORE INTO companion_proactive(id,persona_id,source_life_event_id,host_device_id,content,created_at_ms,state)
+             VALUES(?1,?2,?3,?4,?5,?6,'candidate')",
+            params![stable_id("proactive",&source), persona, source, host, description, at],
+        )?;
+    }
+    Ok(())
 }
 pub fn proactive_limits(p: &CompanionPreferences, stage: &str) -> (i64, i64) {
     let base = match p.proactive_mode.as_str() {
@@ -144,7 +209,20 @@ pub(crate) fn policy(
     now: i64,
     stage: &str,
 ) -> Result<bool> {
-    if !prefs.proactive_enabled || prefs.proactive_mode == "off" || quiet(now, prefs) {
+    let (zone, offset): (Option<String>, i64) = db
+        .query_row(
+            "SELECT zone_name,zone_offset_minutes FROM companion_rhythm WHERE persona_id=?1",
+            [p],
+            |r| Ok((Some(r.get(0)?), r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((prefs.life_timezone.clone(), prefs.timezone_offset_minutes));
+    let mut local_prefs = prefs.clone();
+    local_prefs.life_timezone = zone;
+    local_prefs.timezone_offset_minutes = offset;
+    if !prefs.proactive_enabled || prefs.proactive_mode == "off" || quiet(now, &local_prefs)
+        || db.query_row("SELECT EXISTS(SELECT 1 FROM companion_sleep WHERE persona_id=?1 AND ended_at_ms IS NULL)",[p], |r| r.get::<_,bool>(0))?
+    {
         return Ok(false);
     }
     let (interval, limit) = proactive_limits(prefs, stage);
@@ -188,6 +266,9 @@ impl Store {
         Ok(())
     }
     pub(crate) fn owns_life(&self, p: &str) -> Result<bool> {
+        if crate::pairing::resolve(&self.conn, p)? != p {
+            return Ok(false);
+        }
         let host: Option<String> = self
             .conn
             .query_row(
@@ -211,11 +292,21 @@ impl Store {
         self.advance_life_at(now, now, windows_host)
     }
     pub fn advance_life_at(&mut self, now: i64, tick: i64, windows_host: bool) -> Result<usize> {
-        self.advance_life_clock(now, tick, windows_host, true)
+        self.advance_life_clock(now, tick, windows_host, true, false)
     }
 
     pub fn advance_life_deferred(&mut self, now: i64, tick: i64) -> Result<()> {
-        self.advance_life_clock(now, tick, true, false)?;
+        self.advance_life_runtime(now, tick, false)?;
+        Ok(())
+    }
+
+    pub fn advance_life_runtime(
+        &mut self,
+        now: i64,
+        tick: i64,
+        model_available: bool,
+    ) -> Result<()> {
+        self.advance_life_clock(now, tick, true, false, model_available)?;
         Ok(())
     }
 
@@ -225,6 +316,7 @@ impl Store {
         tick: i64,
         windows_host: bool,
         deliver: bool,
+        model_available: bool,
     ) -> Result<usize> {
         if !windows_host {
             return Ok(0);
@@ -250,10 +342,15 @@ impl Store {
             let gap = previous
                 .as_ref()
                 .is_some_and(|v| v.0 != self.boot_id || now < v.1 || now - v.1 > 90000);
+            let now = previous.as_ref().map_or(now, |host| now.max(host.1));
             self.conn.execute(
                 "INSERT OR IGNORE INTO companion_hosts VALUES(?1,?2,?3,?4,'rest')",
                 params![p, self.device_id, self.boot_id, now],
             )?;
+            if self.advance_rhythm(p, &prefs, now, gap)? {
+                self.update_life_heartbeat(p, now, "虚拟睡眠")?;
+                continue;
+            }
             let mut next = previous
                 .as_ref()
                 .map(|v| v.2.clone())
@@ -362,10 +459,10 @@ impl Store {
                                 &id,
                                 &self.device_id,
                                 "completed",
-                                &format!(
-                                    "结束一段虚拟{}（本地模拟，无联网内容）",
-                                    activity_label(&kind)
-                                ),
+                                &format!("结束一段虚拟{}（本地角色演绎）",
+                                    tx.query_row("SELECT coalesce(nullif(virtual_name,''),?2) FROM companion_activities WHERE id=?1",
+                                        params![id,activity_label(&kind)],|r|r.get::<_,String>(0))?),
+
                                 now,
                                 0,
                             )?;
@@ -392,7 +489,6 @@ impl Store {
                                 );
                                 tx.execute("INSERT OR IGNORE INTO companion_proactive(id,persona_id,source_life_event_id,host_device_id,content,created_at_ms,state) VALUES(?1,?2,?3,?4,?5,?6,'candidate')",params![stable_id("proactive",&source),p,source,self.device_id,content,now])?;
                             }
-                            next = next_kind(&kind).into();
                             ongoing = false;
                         } else if state == "queued" {
                             event(
@@ -428,9 +524,25 @@ impl Store {
                 }
             }
             if prefs.life_enabled && !ongoing {
-                self.start_life_activity(p, &prefs, &next, now)?;
+                let may_choose = model_available
+                    && prefs.life_model_enabled
+                    && prefs.preferred_activity == "auto"
+                    && super::living::background_tokens(&self.conn, p, now)? + 800
+                        < prefs.proactive_token_budget;
+                if !gap
+                    && let Some(sleep) = self.recommended_sleep(p, &prefs, now)?
+                    && (!may_choose || self.needs_rest(p)?)
+                    && self.begin_sleep(p, &prefs, sleep, now)?
+                {
+                    next = "虚拟睡眠".into();
+                } else {
+                    next = self
+                        .start_life_activity(p, &prefs, now, model_available)?
+                        .unwrap_or_else(|| "待安排".into());
+                }
             }
-            self.conn.execute("UPDATE companion_hosts SET boot_id=?1,heartbeat_at_ms=max(heartbeat_at_ms,?2),next_activity=?3 WHERE persona_id=?4",params![self.boot_id,now,next,p])?;
+            self.update_life_heartbeat(p, now, &next)?;
+            self.conn.execute("UPDATE companion_proactive SET state='dismissed' WHERE persona_id=?1 AND host_device_id=?2 AND state='candidate' AND created_at_ms<?3",params![p,self.device_id,now-18*super::time::HOUR_MS])?;
             if !prefs.proactive_enabled || prefs.proactive_mode == "off" {
                 self.conn.execute("UPDATE companion_proactive SET state='dismissed' WHERE persona_id=?1 AND state='candidate'",[p])?;
             }
@@ -450,6 +562,11 @@ impl Store {
             }
         }
         Ok(delivered)
+    }
+
+    fn update_life_heartbeat(&self, persona: &str, now: i64, next: &str) -> Result<()> {
+        self.conn.execute("UPDATE companion_hosts SET boot_id=?1,heartbeat_at_ms=max(heartbeat_at_ms,?2),next_activity=?3 WHERE persona_id=?4",params![self.boot_id,now,next,persona])?;
+        Ok(())
     }
     /// Select an eligible local candidate without publishing it or charging a provider request.
     pub fn next_proactive_target(
@@ -502,63 +619,92 @@ impl Store {
         Ok(sent)
     }
 
-    fn start_life_activity(
+    pub(super) fn start_life_activity(
         &mut self,
-        p: &str,
+        persona: &str,
         prefs: &CompanionPreferences,
-        next: &str,
         now: i64,
-    ) -> Result<()> {
-        if prefs.preferred_activity == "auto" {
-            let any: bool = self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM life_plans WHERE persona_id=?1 AND host_device_id=?2)",
-                params![p, self.device_id],
-                |r| r.get(0),
-            )?;
-            if !any {
-                let settings = self.persona_settings(p)?;
-                let (kind, topic) = if settings.personality.contains("画")
-                    || settings.personality.contains("创作")
-                {
-                    ("create", "创作构思")
-                } else if settings.personality.contains("天文") {
-                    ("read", "天文话题构想")
-                } else {
-                    ("study", "保存的话题")
-                };
-                let profile: String = self.conn.query_row(
-                    "SELECT profile_id FROM personas WHERE id=?1",
-                    [p],
-                    |r| r.get(0),
-                )?;
-                self.conn.execute("INSERT OR IGNORE INTO life_plans(id,profile_id,persona_id,name,plan_json,host_device_id,created_at_ms,next_due_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?7)",params![stable_id("initial-life-plan",p),profile,p,format!("{}的三日{}计划",settings.character_name,topic),serde_json::to_string(&json!({"kind":kind,"steps":3,"duration_ms":1200000,"execution_kind":"virtual","source":"persona_preferences_local_rules"}))?,self.device_id,now])?;
-            }
-        }
-        let plan:Option<(String,String,i64)>=self.conn.query_row("SELECT id,plan_json,next_step FROM life_plans WHERE persona_id=?1 AND host_device_id=?2 AND state='active' AND next_due_at_ms<=?3 ORDER BY created_at_ms,id LIMIT 1",params![p,self.device_id,now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-        let (id, kind, duration, plan_id) = if let Some((plan, body, step)) = plan {
+        model_available: bool,
+    ) -> Result<Option<String>> {
+        let plan: Option<(String, String, i64)> = self.conn.query_row(
+            "SELECT id,plan_json,next_step FROM life_plans WHERE persona_id=?1 AND host_device_id=?2
+             AND state='active' AND next_due_at_ms<=?3 ORDER BY created_at_ms,id LIMIT 1",
+            params![persona,self.device_id,now],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        ).optional()?;
+        let activity = if let Some((plan, body, step)) = plan {
             let spec: Value = serde_json::from_str(&body)?;
-            (
-                stable_id("plan-step", &format!("{plan}/{step}")),
-                spec["kind"].as_str().unwrap_or("study").to_owned(),
-                spec["duration_ms"].as_i64().unwrap_or(1200000),
-                Some(plan),
-            )
+            ActivitySpec {
+                id: stable_id("plan-step", &format!("{plan}/{step}")),
+                kind: spec["kind"].as_str().unwrap_or("study").to_owned(),
+                duration: spec["duration_ms"].as_i64().unwrap_or(1200000),
+                plan_id: Some(plan),
+                name: String::new(),
+            }
         } else {
-            (
-                uuid::Uuid::new_v4().to_string(),
-                if prefs.preferred_activity == "auto" {
-                    if quiet(now, prefs) {
-                        "rest".into()
-                    } else {
-                        next.into()
-                    }
-                } else {
-                    prefs.preferred_activity.clone()
-                },
-                if next == "rest" { 900000 } else { 1200000 },
-                None,
+            if model_available
+                && prefs.life_model_enabled
+                && prefs.preferred_activity == "auto"
+                && (super::living::background_tokens(&self.conn, persona, now)? + 800
+                    < prefs.proactive_token_budget
+                    || !self.decision_due(persona, now)?)
+            {
+                return Ok(None);
+            }
+            let kind = if prefs.preferred_activity == "auto" {
+                self.select_local_activity(persona, now)?
+            } else {
+                prefs.preferred_activity.clone()
+            };
+            ActivitySpec::local(
+                persona,
+                kind,
+                String::new(),
+                20 * super::time::MINUTE_MS,
+                now,
             )
         };
+        let label = activity_label(&activity.kind).to_owned();
+        self.insert_virtual_activity(persona, activity, now)?;
+        Ok(Some(label))
+    }
+
+    fn select_local_activity(&self, persona: &str, now: i64) -> Result<String> {
+        let minute = self.life_zone(persona)?.at(now)?.local_minute;
+        let mut candidates = if !(6 * 60..23 * 60).contains(&minute) {
+            vec!["read", "music", "recall", "rest", "journal"]
+        } else {
+            vec!["read", "study", "organize", "create", "interest", "recall"]
+        };
+        let mood = self.current_mood(persona, now)?;
+        if matches!(mood.kind.as_str(), "tired" | "sad" | "hurt") {
+            candidates.extend(["rest", "music"]);
+        }
+        let mut statement = self.conn.prepare(
+            "SELECT kind FROM companion_activities WHERE persona_id=?1 ORDER BY started_at_ms DESC,id DESC LIMIT 2"
+        )?;
+        for row in statement.query_map([persona], |row| row.get::<_, String>(0))? {
+            let recent = row?;
+            candidates.retain(|value| *value != recent);
+        }
+        let digest = sha256_hex(format!("{persona}/{now}").as_bytes());
+        let index = usize::from_str_radix(&digest[..4], 16).unwrap_or(0) % candidates.len();
+        Ok(candidates[index].to_owned())
+    }
+
+    pub(super) fn insert_virtual_activity(
+        &mut self,
+        p: &str,
+        spec: ActivitySpec,
+        now: i64,
+    ) -> Result<()> {
+        let ActivitySpec {
+            id,
+            kind,
+            duration,
+            plan_id,
+            name,
+        } = spec;
         let task = self.queue_persona_task(
             p,
             "companion_life",
@@ -566,17 +712,19 @@ impl Store {
             &json!({"activity_id":id}),
         )?;
         let tx = self.conn.transaction()?;
-        tx.execute("INSERT OR IGNORE INTO companion_activities(id,persona_id,host_device_id,kind,state,started_at_ms,scheduled_end_at_ms,updated_at_ms,task_id,plan_id,duration_ms) VALUES(?1,?2,?3,?4,'queued',?5,?6,?5,?7,?8,?9)",params![id,p,self.device_id,kind,now,now+duration,task,plan_id,duration])?;
+        tx.execute("INSERT OR IGNORE INTO companion_activities(id,persona_id,host_device_id,kind,state,started_at_ms,scheduled_end_at_ms,updated_at_ms,task_id,plan_id,duration_ms,virtual_name) VALUES(?1,?2,?3,?4,'queued',?5,?6,?5,?7,?8,?9,?10)",params![id,p,self.device_id,kind,now,now+duration,task,plan_id,duration,name])?;
+        let label = if name.is_empty() {
+            activity_label(&kind)
+        } else {
+            &name
+        };
         event(
             &tx,
             p,
             &id,
             &self.device_id,
             "started",
-            &format!(
-                "开始虚拟{}；不代表真实联网、媒体播放或已获取新知识",
-                activity_label(&kind)
-            ),
+            &format!("开始虚拟{label}（本地角色演绎）"),
             now,
             0,
         )?;

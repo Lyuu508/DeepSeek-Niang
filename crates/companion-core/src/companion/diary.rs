@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 const MAX_ATTEMPTS: i64 = 3;
 const MIN_INTERVAL: i64 = 45 * 60_000;
-pub(super) const DIARY_COLUMNS: &str = "d.id,d.source_kind,d.source_id,d.source_label,d.created_at_ms,d.updated_at_ms,d.mood,d.title,d.body,d.virtual_interest,d.favorite,d.allow_chat,d.allow_proactive,d.sync_allowed,d.shared_at_ms,d.related_ids_json";
+pub(super) const DIARY_COLUMNS: &str = "d.id,d.source_kind,d.source_id,d.source_label,d.created_at_ms,d.updated_at_ms,d.mood,d.title,d.body,d.virtual_interest,d.favorite,d.allow_chat,d.allow_proactive,d.sync_allowed,d.shared_at_ms,d.related_ids_json,d.source_at_ms,d.source_local_date";
 
 #[derive(Debug, Serialize)]
 pub struct DiaryEntry {
@@ -33,6 +33,8 @@ pub struct DiaryEntry {
     pub sync_allowed: bool,
     pub shared_at_ms: Option<i64>,
     pub related_memory_ids: Vec<String>,
+    pub source_at_ms: Option<i64>,
+    pub source_local_date: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -60,6 +62,7 @@ pub struct DiaryJob {
     pub settings: ChatSettings,
     pub prompt: Vec<PromptMessage>,
     source: Source,
+    source_local_date: String,
     mood: String,
     related_memory_ids: Vec<String>,
     manual: bool,
@@ -79,6 +82,8 @@ struct DiaryDraft {
 
 pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<DiaryEntry> {
     Ok(DiaryEntry {
+        source_at_ms: r.get(16)?,
+        source_local_date: r.get(17)?,
         id: r.get(0)?,
         source_kind: r.get(1)?,
         source_id: r.get(2)?,
@@ -293,7 +298,7 @@ impl Store {
         }
         let tx = self.conn.transaction()?;
         let changed = if change.delete {
-            tx.execute(&format!("UPDATE companion_diary SET deleted=1,title='',body='',source_label='',virtual_interest='',related_ids_json='[]',favorite=0,allow_chat=0,allow_proactive=0,updated_at_ms=max(updated_at_ms,?3) WHERE id=?2 AND persona_id IN ({MEMBERS}) AND deleted=0"),params![persona,id,now])?
+            tx.execute(&format!("UPDATE companion_diary SET deleted=1,title='',body='',source_label='',source_at_ms=NULL,source_local_date=NULL,virtual_interest='',related_ids_json='[]',favorite=0,allow_chat=0,allow_proactive=0,updated_at_ms=max(updated_at_ms,?3) WHERE id=?2 AND persona_id IN ({MEMBERS}) AND deleted=0"),params![persona,id,now])?
         } else {
             tx.execute(&format!("UPDATE companion_diary SET favorite=coalesce(?3,favorite),allow_chat=coalesce(?4,allow_chat),allow_proactive=coalesce(?5,allow_proactive),sync_allowed=CASE WHEN ?7=1 THEN 1 ELSE sync_allowed END,updated_at_ms=max(updated_at_ms,?6) WHERE id=?2 AND persona_id IN ({MEMBERS}) AND deleted=0"),
                 params![persona,id,change.favorite,change.allow_chat,change.allow_proactive,now,change.sync_allowed])?
@@ -320,7 +325,7 @@ impl Store {
                  AND NOT EXISTS(SELECT 1 FROM companion_diary_attempts a WHERE a.request_id=r.id)
                  ORDER BY r.created_at_ms DESC,r.id LIMIT 1"
             ),params![p,now,DAY_MS],|r|r.get(0)).optional()?;
-            if !prefs.diary_enabled && request.is_none() {
+            if request.is_none() && (!prefs.diary_enabled || self.is_virtually_asleep(p)?) {
                 continue;
             }
             let (count, last): (i64, Option<i64>) = self.conn.query_row(
@@ -372,8 +377,12 @@ impl Store {
                 });
                 settings.max_tokens = settings.max_tokens.clamp(512, 1600);
                 settings.timeout_seconds = 45;
-                let data = json!({"source":{"kind":source.kind,"id":source.id,"label":source.label,"observed_at_ms":source.at,"evidence":source.evidence},
-                    "related_memories":related,"role_interests":self.persona_interest_evidence(p)?,"local_time":self.time_evidence(p,now)?});
+                let source_time = self.life_zone(p)?.at(source.at)?;
+                let source_local_date = source_time.local_date;
+                let rhythm = self.rhythm_snapshot(p, now)?;
+                let data = json!({"source":{"kind":source.kind,"id":source.id,"label":source.label,"observed_at_ms":source.at,"life_date":source_local_date,"local_time":source_time.local_time,"evidence":source.evidence},
+                    "related_memories":related,"role_interests":self.persona_interest_evidence(p)?,"local_time":self.time_evidence(p,now)?,
+                    "virtual_sleep":{"phase":rhythm["phase"],"last_woke_at_ms":rhythm["last_woke_at_ms"],"last_sleep_ms":rhythm["last_sleep_ms"]}});
                 let prompt = vec![
                     PromptMessage {
                         role: "system".into(),
@@ -402,6 +411,7 @@ impl Store {
                         settings,
                         prompt,
                         source,
+                        source_local_date,
                         mood,
                         related_memory_ids,
                         manual: request.is_some(),
@@ -537,8 +547,8 @@ impl Store {
                 } else {
                     ""
                 };
-            written=tx.execute("INSERT OR IGNORE INTO companion_diary(id,persona_id,author_device_id,source_kind,source_id,source_label,created_at_ms,updated_at_ms,mood,title,body,virtual_interest,sync_allowed,related_ids_json)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?10,?11,?12,?13)",params![job.id,job.persona_id,self.device_id,job.source.kind,job.source.id,job.source.label,now,excerpt(&job.mood,42),draft.title.trim(),draft.body.trim(),interest,prefs.diary_sync,serde_json::to_string(&job.related_memory_ids)?])?==1;
+            written=tx.execute("INSERT OR IGNORE INTO companion_diary(id,persona_id,author_device_id,source_kind,source_id,source_label,created_at_ms,updated_at_ms,mood,title,body,virtual_interest,sync_allowed,related_ids_json,source_at_ms,source_local_date)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?10,?11,?12,?13,?14,?15)",params![job.id,job.persona_id,self.device_id,job.source.kind,job.source.id,job.source.label,now,excerpt(&job.mood,42),draft.title.trim(),draft.body.trim(),interest,prefs.diary_sync,serde_json::to_string(&job.related_memory_ids)?,job.source.at,job.source_local_date])?==1;
         }
         tx.execute(
             "UPDATE companion_diary_attempts SET outcome=?2 WHERE id=?1",
@@ -699,4 +709,11 @@ fn cloud_video_evidence(db: &rusqlite::Connection, persona: &str) -> Result<Opti
         evidence: format!("分析过{scope}。画面观测：{evidence}"),
         at,
     }))
+}
+
+pub(super) fn cloud_video_timeline_source(
+    db: &rusqlite::Connection,
+    persona: &str,
+) -> Result<Option<(String, i64, String)>> {
+    Ok(cloud_video_evidence(db, persona)?.map(|source| (source.id, source.at, source.label)))
 }

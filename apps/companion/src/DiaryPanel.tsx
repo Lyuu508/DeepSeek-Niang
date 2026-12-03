@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import type { ChatFailure, CompanionSnapshot, DiaryChange, DiaryEntry, DiaryKind, DiarySource } from '@deepseek/contracts';
+import type { ChatFailure, CompanionSnapshot, DiaryChange, DiaryEntry, DiaryKind, DiarySource, LifeTimelineEvent } from '@deepseek/contracts';
 import { Confirmation } from './Confirmation';
 import { Art, Icon } from './OceanDesign';
 import { diary, failure, native, runtimeMode } from './native';
@@ -18,18 +18,19 @@ interface Props {
   onError: (error: ChatFailure | null) => void;
   onRefresh: () => Promise<void>;
   onSource?: (id: string) => void;
+  initialEntry?: LifeTimelineEvent;
 }
 
-export function DiaryPanel({ personaId, snapshot, onError, onRefresh, onSource }: Props) {
+export function DiaryPanel({ personaId, snapshot, onError, onRefresh, onSource, initialEntry }: Props) {
   const dateId = useId();
-  const [mode, setMode] = useState<'timeline' | 'calendar'>('timeline');
+  const [mode, setMode] = useState<'timeline' | 'calendar'>(initialEntry?'calendar':'timeline');
   const [query, setQuery] = useState('');
-  const [date, setDate] = useState('');
+  const [date, setDate] = useState(initialEntry?localDate(initialEntry.at_ms):'');
   const [kind, setKind] = useState('');
   const [mood, setMood] = useState('');
   const [favorites, setFavorites] = useState(false);
   const [rows, setRows] = useState<DiaryEntry[]>([]);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(initialEntry?.source_id??null);
   const [evidence, setEvidence] = useState<{ id: string; value: DiarySource } | null>(null);
   const [deleting, setDeleting] = useState<DiaryEntry | null>(null);
   const [notice, setNotice] = useState('');
@@ -168,7 +169,7 @@ export function DiaryPanel({ personaId, snapshot, onError, onRefresh, onSource }
             setExpanded(expanded === entry.id ? null : entry.id);
           }}>{expanded === entry.id ? '收起' : '查看全文与权限'}</button>
           {expanded === entry.id && <div className="diary-details">
-            {entry.source_label && <p>{entry.source_label}</p>}
+            {entry.source_label && <p>{entry.source_label}{entry.source_local_date && ` · 生活日期 ${entry.source_local_date}`}</p>}
             {entry.virtual_interest && <p>她的虚拟兴趣 · {entry.virtual_interest}</p>}
             <button disabled={busy} onClick={() => void diary.source(personaId, entry.id).then(value => setEvidence({ id: entry.id, value })).catch(e => onError(failure(e)))}>核对原始记录</button>
             {evidence?.id === entry.id && <div className="diary-evidence">

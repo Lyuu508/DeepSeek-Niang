@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ChatFailure, CompanionSnapshot, ManagedMemory, MemoryContext, MemoryEdit, MemoryState } from '@deepseek/contracts';
+import type { ChatFailure, CompanionSnapshot, ManagedMemory, MemoryContext, MemoryEdit, MemoryState, LifeTimelineEvent } from '@deepseek/contracts';
 import { failure, native, nativeAvailable, runtimeMode, searchManagedMemories } from './native';
 import { dateTime } from './CompanionPanel';
 import { DiaryPanel } from './DiaryPanel';
@@ -32,15 +32,16 @@ interface Props {
   onError: (error: ChatFailure | null) => void;
   onRefresh: () => Promise<void>;
   onSource?: (messageId: string) => void;
+  initialDiary?: LifeTimelineEvent;
 }
 
-export function MemoryPanel({ personaId, onError, onRefresh, onSource }: Props) {
+export function MemoryPanel({ personaId, onError, onRefresh, onSource, initialDiary }: Props) {
   const [data, setData] = useState<CompanionSnapshot | null>(null);
   const [matches, setMatches] = useState<ManagedMemory[] | null>(null);
   const [edit, setEdit] = useState<MemoryEdit>({ ...empty });
   const [hasSource, setHasSource] = useState(false);
   const [filter, setFilter] = useState('all');
-  const [tab, setTab] = useState<'memories' | 'shared' | 'diary'>('memories');
+  const [tab, setTab] = useState<'memories' | 'shared' | 'diary'>(initialDiary?'diary':'memories');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -102,7 +103,7 @@ export function MemoryPanel({ personaId, onError, onRefresh, onSource }: Props) 
       <button aria-current={tab === 'shared' ? 'page' : undefined} onClick={() => setTab('shared')}>共同回忆</button>
       <button aria-current={tab === 'diary' ? 'page' : undefined} onClick={() => setTab('diary')}>她的日记本</button>
     </nav>
-    {tab === 'diary' ? <DiaryPanel personaId={personaId} snapshot={data} onError={onError} onSource={onSource}
+    {tab === 'diary' ? <DiaryPanel initialEntry={initialDiary} personaId={personaId} snapshot={data} onError={onError} onSource={onSource}
       onRefresh={async () => { await refresh(); await onRefresh(); }}/>: <>
     {notice && <p className="notice" role="status">{notice}</p>}
     {tab === 'memories' && <>

@@ -29,6 +29,45 @@ if ((Get-FileHash -LiteralPath $Next).Hash.ToLowerInvariant() -ne $Build.sha256)
     throw 'Candidate installer mismatch'
 }
 
+function Save-LifeScreenshots([Diagnostics.Process]$App) {
+    try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
+        $Scope = [System.Windows.Automation.TreeScope]::Descendants
+        $Automation = [System.Windows.Automation.AutomationElement]
+        $Window = $Automation::FromHandle($App.MainWindowHandle)
+        $Condition = [System.Windows.Automation.PropertyCondition]::new($Automation::NameProperty, '关系与日常')
+        $Button = $Window.FindFirst($Scope, $Condition)
+        if (-not $Button) { return }
+        $Button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Seconds 2
+        foreach ($Target in @(
+            @{ Label = '虚拟生物钟'; File = 'WINDOWS-RHYTHM.png' },
+            @{ Label = '生活时间轴'; File = 'WINDOWS-LIFE-TIMELINE.png' }
+        )) {
+            $Section = $Window.FindFirst($Scope, [System.Windows.Automation.PropertyCondition]::new($Automation::NameProperty, $Target.Label))
+            if (-not $Section) { continue }
+            $Scroll = $null
+            if ($Section.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$Scroll)) {
+                $Scroll.ScrollIntoView()
+                Start-Sleep -Milliseconds 400
+            }
+            if ($Section.Current.IsOffscreen) { continue }
+            $Bounds = $Window.Current.BoundingRectangle
+            if ($Bounds.Width -lt 250 -or $Bounds.Height -lt 250) { continue }
+            $Bitmap = [System.Drawing.Bitmap]::new([int]$Bounds.Width, [int]$Bounds.Height)
+            try {
+                $Graphics = [System.Drawing.Graphics]::FromImage($Bitmap)
+                try {
+                    $Graphics.CopyFromScreen([int]$Bounds.X, [int]$Bounds.Y, 0, 0, $Bitmap.Size)
+                    $Bitmap.Save((Join-Path $Evidence $Target.File), [System.Drawing.Imaging.ImageFormat]::Png)
+                } finally { $Graphics.Dispose() }
+            } finally { $Bitmap.Dispose() }
+        }
+    } catch {
+        Write-Warning ('Hosted Windows did not expose a readable life view: ' + $_.Exception.GetType().Name)
+    }
+}
+
 function Install-AndLaunch([string]$Package, [string]$Version) {
     $Setup = Start-Process -FilePath $Package -ArgumentList @('/S', "/D=$Install") -PassThru
     if (-not $Setup.WaitForExit(180000)) {
@@ -47,6 +86,7 @@ function Install-AndLaunch([string]$Package, [string]$Version) {
             $App.Refresh()
             if ($App.HasExited) { throw 'Native client exited unexpectedly' }
             if ($App.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $Database)) {
+                if ([version]$Version -ge [version]'0.1.5') { Save-LifeScreenshots $App }
                 return
             }
             Start-Sleep -Milliseconds 600
@@ -64,8 +104,9 @@ Install-AndLaunch $Previous $Prior.version
 python tests/upgrade_database.py seed $Database $Fixture
 if ($LASTEXITCODE -ne 0) { throw 'Could not seed the stopped predecessor profile' }
 Install-AndLaunch $Next $Policy.version
-python tests/upgrade_database.py verify $Database $Fixture
+$SchemaAfter = python tests/upgrade_database.py verify $Database $Fixture
 if ($LASTEXITCODE -ne 0) { throw 'Existing records did not survive Windows upgrade' }
+$SchemaBefore = (Get-Content -Raw -LiteralPath $Fixture | ConvertFrom-Json).schema_before
 @{
     source_commit = $Build.source_commit
     windows_sha256 = $Build.sha256
@@ -76,7 +117,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Existing records did not survive Windows upgra
     upgrade_installed = $true
     unicode_install_directory = $true
     saved_profile_chat_memory_diary_verified = $true
-    schema_before = 12
-    schema_after = 12
+    schema_before = $SchemaBefore
+    schema_after = [int]$SchemaAfter
+    rhythm_view_captured = Test-Path (Join-Path $Evidence "WINDOWS-RHYTHM.png")
+    timeline_view_captured = Test-Path (Join-Path $Evidence "WINDOWS-LIFE-TIMELINE.png")
     authenticode_status = (Get-AuthenticodeSignature -LiteralPath $Next).Status.ToString()
 } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Evidence 'WINDOWS-UPGRADE.json')

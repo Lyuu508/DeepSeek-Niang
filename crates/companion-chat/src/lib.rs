@@ -1,4 +1,5 @@
 pub mod deepseek;
+pub mod runtime;
 pub mod service;
 pub mod sse;
 #[cfg(test)]
@@ -83,6 +84,7 @@ impl ChatFailure {
                 false,
             ),
             "DIARY_SYNC_DISABLED" => ("请在日记本中开启配对同步。", false),
+            "LIFE_WAITING_FOR_WAKE" => ("她处于虚拟休息中，活动会保留到清醒之后。", false),
             "DIARY_EXPORT_DATE_RANGE" => ("日记过多，请选择日期后分批导出。", false),
             "APP_RESTARTED" => ("上次生成因应用退出而中断。", true),
             "STORAGE_ERROR" => ("本地数据库写入失败，请检查存储空间。", false),

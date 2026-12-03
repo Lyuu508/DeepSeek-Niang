@@ -38,7 +38,8 @@ impl ChatService {
                 .lock()
                 .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?;
             store.process_companion_batch()?;
-            store.advance_life_deferred(now, tick)?;
+            let model_available = self.vault.has().unwrap_or(false);
+            store.advance_life_runtime(now, tick, model_available)?;
             if active.changing_key
                 || !active.runs.is_empty()
                 || active.background.is_some()
@@ -46,7 +47,6 @@ impl ChatService {
             {
                 return Ok(0);
             }
-            let model_available = self.vault.has().unwrap_or(false);
             if model_available {
                 store.stage_memory_recollection(now)?;
             }
@@ -60,7 +60,9 @@ impl ChatService {
                 })
         };
         let Some((candidate, cancel)) = reserved else {
-            self.generate_diary(now).await?;
+            if !self.plan_life(now, tick).await? {
+                self.generate_diary(now).await?;
+            }
             return Ok(0);
         };
         let delay = 5000 + (uuid::Uuid::new_v4().as_u128() % 15001) as u64;
@@ -89,6 +91,64 @@ impl ChatService {
             }
         }
         self.deliver_model_share(now, tick, Some(&id)).await
+    }
+
+    async fn plan_life(self: &Arc<Self>, now: i64, tick: i64) -> Result<bool, ChatFailure> {
+        let (job, key, cancel, done_tx) = {
+            let mut active = self.active.lock().map_err(|_| ChatFailure::new("BUSY"))?;
+            if active.changing_key
+                || !active.runs.is_empty()
+                || active.background.is_some()
+                || active.pending_share.is_some()
+            {
+                return Ok(false);
+            }
+            let Ok(key) = self.vault.get() else {
+                return Ok(false);
+            };
+            let Some(job) = self
+                .store
+                .lock()
+                .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+                .prepare_life_decision(now, tick)?
+            else {
+                return Ok(false);
+            };
+            let cancel = CancellationToken::new();
+            let (done_tx, done) = watch::channel(false);
+            active.background = Some(Run {
+                conversation: job.persona_id.clone(),
+                cancel: cancel.clone(),
+                done,
+            });
+            (job, key, cancel, done_tx)
+        };
+        let started = std::time::Instant::now();
+        let output = self
+            .provider
+            .stream_json(&key, &job.settings, &job.prompt, &cancel, |_| true)
+            .await;
+        let elapsed = started.elapsed().as_millis().min(i64::MAX as u128) as i64;
+        let outcome = self
+            .store
+            .lock()
+            .map_err(|_| ChatFailure::new("STORAGE_ERROR"))
+            .and_then(|mut store| {
+                store.finish_life_decision(
+                    &job,
+                    now.saturating_add(elapsed),
+                    tick.saturating_add(elapsed),
+                    &output.content,
+                    &output.meter,
+                    cancel.is_cancelled() || output.error.is_some(),
+                )?;
+                Ok(true)
+            });
+        if let Ok(mut active) = self.active.lock() {
+            active.background = None;
+        }
+        let _ = done_tx.send(true);
+        outcome
     }
 
     pub async fn diary_tick_if_focused(self: &Arc<Self>, now: i64) -> Result<(), ChatFailure> {

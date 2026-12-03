@@ -403,6 +403,10 @@ fn configure(app: &AppHandle, setting: Setting) -> Outcome<ViewSettings> {
     settings(app)
 }
 
+pub fn hide_main_to_tray(window: &tauri::Window) -> bool {
+    window.app_handle().tray_by_id(TRAY).is_some() && window.hide().is_ok()
+}
+
 pub fn install(app: &AppHandle) {
     app.manage(Arc::new(DesktopPet::default()));
     let tray = (|| -> tauri::Result<()> {
@@ -420,6 +424,8 @@ pub fn install(app: &AppHandle) {
             .on_menu_event(|app, event| {
                 let action = event.id().as_ref();
                 if action == "pet-exit" {
+                    app.state::<AppState>().0.cancel_life_generation();
+                    app.state::<Arc<super::video::VideoHost>>().stop();
                     app.exit(0);
                     return;
                 }

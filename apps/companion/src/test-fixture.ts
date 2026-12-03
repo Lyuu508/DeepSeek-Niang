@@ -2,7 +2,7 @@ import packageInfo from '../package.json';
 // Explicit DEV-only UI fixture. Not an API, SQLite, persistence or OS vault test.
 import type {Bootstrap,ChatEvent,ChatMessage,ChatSettings,MemoryRecord,Persona,PreparedChat,UsageSummary} from '@deepseek/contracts';
 import type {RuntimeAPI} from './native';
-import type {CompanionPreferences,CompanionSnapshot,ManagedMemory,LifePlan} from '@deepseek/contracts';
+import type {CompanionPreferences,CompanionSnapshot,ManagedMemory,LifePlan,LifeSnapshot,LifeDiary} from '@deepseek/contracts';
 import {previewSettings} from './defaults';
 const initial=crypto.randomUUID();
 const personas:Persona[]=[{id:initial,name:'DeepSeek娘',main_conversation_id:initial,is_builtin:true,created_at_ms:Date.now(),revision:1}];
@@ -22,12 +22,33 @@ function end(error=false,stopped=false){
  const count=usage[job.persona];count.requests++;if(!error&&!stopped){count.measured_requests++;count.prompt_tokens+=12;count.completion_tokens+=18;}
  job.callback({type:'finished',request_id:job.request,conversation_id:job.persona,message:{...job.message},usage:!error&&!stopped?{prompt_tokens:12,completion_tokens:18,total_tokens:30}:null,error:error?{code:'NETWORK_ERROR',message:'模拟测试：网络连接失败。',retryable:true}:null});
 }
+const rhythmScenario=new URLSearchParams(location.search).get('scenario')==='rhythm';
+const sampleTime=Date.parse('2026-12-02T09:00:00+08:00');
+const sampleDay=Math.floor(Date.parse('2026-12-02T00:00:00Z')/86400000);
+function fixtureDiary(day:number):LifeDiary {
+ const timeline=rhythmScenario&&day===sampleDay?[{
+  id:'fixture-sleep',text:'UI 夹具 · 进入虚拟睡眠',at_ms:sampleTime-16_500_000,
+  source_id:'fixture-sleep',source_kind:'virtual',kind:'sleep',
+ }]:[];
+ return {day,zone:'Asia/Shanghai',timezone_offset_minutes:480,events:timeline,timeline,
+  chats:[],moods:[],generator:'UI fixture',api_requests:0};
+}
+function fixtureRhythm():LifeSnapshot['rhythm'] {
+ if(!rhythmScenario)return undefined;
+ const sleep={id:'fixture-sleep',kind:'night' as const,started_at_ms:sampleTime-16_500_000,
+  expected_end_at_ms:sampleTime+15_000_000,ended_at_ms:null,recorded_at_ms:sampleTime-16_500_000,
+  end_reason:null,chat_interruption_at_ms:null};
+ return {time:{utc_ms:sampleTime,local_date:'2026-12-02',local_time:'09:00:00',weekday:'Wed',
+  day_period:'上午',local_minute:540,day:sampleDay,yesterday:'2026-12-01',tomorrow:'2026-12-03',
+  zone:'Asia/Shanghai',utc_offset_minutes:480},phase:'sleeping',energy:64,fatigue:36,drowsiness:22,
+  active_sleep:sleep,slept_ms:16_500_000,last_sleep_started_at_ms:sleep.started_at_ms,history:[sleep]};
+}
 export const fixtureApi:RuntimeAPI={
  createLifePlan:async(id,input)=>{owned(id);const key=crypto.randomUUID();(plans[id]??=[]).push({id:key,name:input.name,state:"active",next_step:0,steps:input.steps,next_due_at_ms:Date.now()});return key;},
  controlLifeTask:async id=>{owned(id);},
- lifeDiary:async(id,day)=>{owned(id);return {day,timezone_offset_minutes:480,events:[],chats:[],moods:[],generator:'UI fixture',api_requests:0};},
+ lifeDiary:async(id,day)=>{owned(id);return fixtureDiary(day);},
  shareReceipt:async id=>{owned(id);},claimNotification:async()=>false,
- companion:async id=>{owned(id);const zero={requests:0,measured_requests:0,unknown_requests:0,prompt_tokens:0,completion_tokens:0};return structuredClone({persona_id:id,preferences:companionPreferences(id),relationship:{familiarity:5000,trust:10000,affection:10000,intimacy:0,comfort:30000,stage:'初识',rule_version:2,applied_events:0,distinct_days:0,history:[]},mood:{kind:'calm',label:'平静',intensity_milli:200,source:'UI 模拟夹具',started_at_ms:null,expires_at_ms:null},memories:memories[id].map(m=>managed[m.id]??{id:m.id,text:m.text,version:m.version_lamport,revision:m.id,source_excerpt:null,kind:'semantic',importance_milli:500,pinned:false,api_allowed:false,owner_locked:true,source_kind:'legacy',source_message_id:null,created_at_ms:null,updated_at_ms:null}),memory_candidates:[],life:{can_control:!window.matchMedia("(pointer:coarse)").matches,plans:plans[id]??[],host_device_id:null,heartbeat_at_ms:null,host_online:false,current:null,next_activity:null,today_events:[],proactive_messages:[],day_start_ms:0,execution_kind:'virtual',external_media_executed:false},daily_usage:{day_start_ms:0,timezone_offset_minutes:480,by_purpose:{chat:{...zero,...usage[id],unknown_requests:usage[id].requests-usage[id].measured_requests},memory:{...zero},life:{...zero}},memory_and_life_provider:'UI fixture'}} satisfies CompanionSnapshot);},
+ companion:async id=>{owned(id);const zero={requests:0,measured_requests:0,unknown_requests:0,prompt_tokens:0,completion_tokens:0};return structuredClone({persona_id:id,preferences:companionPreferences(id),relationship:{familiarity:5000,trust:10000,affection:10000,intimacy:0,comfort:30000,stage:'初识',rule_version:2,applied_events:0,distinct_days:0,history:[]},mood:{kind:'calm',label:'平静',intensity_milli:200,source:'UI 模拟夹具',started_at_ms:null,expires_at_ms:null},memories:memories[id].map(m=>managed[m.id]??{id:m.id,text:m.text,version:m.version_lamport,revision:m.id,source_excerpt:null,kind:'semantic',importance_milli:500,pinned:false,api_allowed:false,owner_locked:true,source_kind:'legacy',source_message_id:null,created_at_ms:null,updated_at_ms:null}),memory_candidates:[],life:{rhythm:fixtureRhythm(),diary:rhythmScenario?fixtureDiary(sampleDay):undefined,can_control:!window.matchMedia("(pointer:coarse)").matches,plans:plans[id]??[],host_device_id:null,heartbeat_at_ms:null,host_online:false,current:null,next_activity:null,today_events:[],proactive_messages:[],day_start_ms:0,execution_kind:'virtual',external_media_executed:false},daily_usage:{day_start_ms:0,timezone_offset_minutes:480,by_purpose:{chat:{...zero,...usage[id],unknown_requests:usage[id].requests-usage[id].measured_requests},memory:{...zero},life:{...zero}},memory_and_life_provider:'UI fixture'}} satisfies CompanionSnapshot);},
  saveCompanionPreferences:async(id,value)=>{owned(id);preferences[id]=structuredClone(value);},
  editMemory:async(id,edit)=>{
   owned(id);

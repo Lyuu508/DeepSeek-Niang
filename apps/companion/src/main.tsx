@@ -6,7 +6,7 @@ import {PetSettingsCard} from './desktop-pet/PetSettingsCard';
 import {notifyShare} from './notifications';
 import {Component,StrictMode,type ReactNode,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import type {Bootstrap,ChatEvent,ChatFailure,ChatMessage,ChatSettings,Diagnostics,CompanionSnapshot} from '@deepseek/contracts';
+import type {Bootstrap,ChatEvent,ChatFailure,ChatMessage,ChatSettings,Diagnostics,CompanionSnapshot,LifeTimelineEvent} from '@deepseek/contracts';
 import {failure,native,nativeAvailable,rememberDeviceClock,runtimeMode} from './native';
 import {previewSettings} from './defaults';
 import './design-tokens.css';
@@ -119,7 +119,7 @@ function SettingsPanel({boot,onRefresh,onError,voice,font,appearance,initialSect
   </div>
  </div>;
 }
-function StoragePanel({personaId,onError,onRefresh,onSource}:{personaId:string;onError:(e:ChatFailure|null)=>void;onRefresh:()=>Promise<void>;onSource:(id:string)=>void}){
+function StoragePanel({personaId,onError,onRefresh,onSource,initialDiary}:{personaId:string;onError:(e:ChatFailure|null)=>void;onRefresh:()=>Promise<void>;onSource:(id:string)=>void;initialDiary?:LifeTimelineEvent}){
  const [diag,setDiag]=useState<Diagnostics>();
  const [backup,setBackup]=useState('');
  const [backupState,setBackupState]=useState<'idle'|'saving'|'failed'>('idle');
@@ -135,7 +135,7 @@ function StoragePanel({personaId,onError,onRefresh,onSource}:{personaId:string;o
    setBackupState('failed');
   }
  }
- return <div className="settings-content"><PageHeader title="记忆与本地数据" icon="memory" art="thinking" scene="scene-settings" description="每个人格的记忆独立保存，配对后使用同一身份同步。"/><MemoryPanel personaId={personaId} onError={onError} onRefresh={onRefresh} onSource={onSource}/>
+ return <div className="settings-content"><PageHeader title="记忆与本地数据" icon="memory" art="thinking" scene="scene-settings" description="每个人格的记忆独立保存，配对后使用同一身份同步。"/><MemoryPanel personaId={personaId} onError={onError} onRefresh={onRefresh} onSource={onSource} initialDiary={initialDiary}/>
   <section className="settings-card">
    <div className="card-heading"><h2>数据库诊断</h2><button disabled={!nativeAvailable} onClick={()=>void refresh()}>刷新</button></div>
    {diag?<dl><dt>SQLite / 迁移版本</dt><dd>{diag.sqlite_version} / {diag.schema_version}</dd><dt>完整性</dt><dd>{diag.integrity}</dd><dt>整个本地档案：消息 / 记忆 / 事件</dt><dd>{diag.message_count} / {diag.memory_count} / {diag.event_count}</dd></dl>:<p>请通过原生客户端读取本地数据库。</p>}
@@ -178,6 +178,7 @@ function App(){
 
  const [allMessages,setAllMessages]=useState<Record<string,ChatMessage[]>>({});
  const [sourceMessage,setSourceMessage]=useState<string|null>(null);
+ const [timelineDiary,setTimelineDiary]=useState<LifeTimelineEvent>();
  const burst=useRef<{conversation:string;parts:string[];first:number;timer:number}|null>(null);
  const [drafts,setDrafts]=useState<Record<string,string>>({});
  const [images,setImages]=useState<Record<string,ChatImage[]>>({});
@@ -403,9 +404,15 @@ function App(){
  const connected=nativeAvailable&&!!boot;const canSend=connected&&!!conversation&&boot.key_status.configured&&!active&&!loading&&!switching;
  const title=page==='chat'?persona?.name??'DeepSeek娘':page==='sync'&&mobile?'设备连接':navigation.find(item=>item.page===page)?.label;
  const currentCompanion=companion?.persona_id===boot?.active_persona_id?companion:null;
- const navigate=(destination:AppPage)=>{if(destination==='settings')setSettingsSection('appearance');setPage(destination);setDrawer(false);};
+ const navigate=(destination:AppPage)=>{setTimelineDiary(undefined);if(destination==='settings')setSettingsSection('appearance');setPage(destination);setDrawer(false);};
  const openSettings=(section:SettingsSection)=>{setSettingsSection(section);setPage('settings');setDrawer(false);};
  const openSource=(id:string)=>{nearBottom.current=false;setSourceMessage(id);navigate('chat');};
+ const openLifeSource=(entry:LifeTimelineEvent)=>{
+  if(entry.source_kind==='chat'||entry.source_kind==='share'){openSource(entry.source_id);return;}
+  if(entry.source_kind==='tool'){navigate('video');return;}
+  navigate('storage');
+  if(entry.source_kind==='diary')setTimelineDiary(entry);
+ };
  useLayoutEffect(()=>{
   if(page!=='chat'||!sourceMessage||loading)return;
   const item=document.querySelector(`[data-message-id="${CSS.escape(sourceMessage)}"]`);
@@ -464,7 +471,7 @@ function App(){
    {page==='about'?<div className="page-scroll"><AboutPage version={boot?.version}/></div>:page==='plugins'?<div className="page-scroll"><PluginManager key={persona?.id} persona={persona?.id??''} name={persona?.name??''}/></div>:page==='video'?<div className="page-scroll"><CloudVideoPanel key={boot?.active_persona_id} personaId={boot?.active_persona_id??''} deepseekConfigured={!!boot?.key_status.configured} memories={currentCompanion?.memories??[]} previousWindows={boot?.platform==='windows'}
         initialVideo={videoDraft?.persona===boot?.active_persona_id?videoDraft:undefined}
         onSaved={()=>{setVideoDraft(undefined);navigate('chat');void refresh();}}
-        onMemories={()=>navigate('storage')}/></div>:page==='companion'?<div className="page-scroll"><CompanionPanel key={boot?.active_persona_id} data={currentCompanion} persona={persona} onRefresh={refresh} onError={setError} onMemories={()=>setPage('storage')}/></div>:page==='sync'?<div className="page-scroll"><SyncPanel mobile={mobile} onPaired={refresh}/></div>:page==='settings'?<div className="page-scroll"><SettingsPanel key={boot?.active_persona_id??'loading'} boot={boot} voice={voice} font={font} appearance={appearance} initialSection={settingsSection} onRefresh={refresh} onError={setError}/></div>:page==='storage'?<div className="page-scroll"><StoragePanel key={boot?.active_persona_id??'loading'} personaId={boot?.active_persona_id??''} onError={setError} onRefresh={refresh} onSource={openSource}/></div>:page==='personas'?<div className="page-scroll"><PersonaManager boot={boot} onSwitch={switchPersona} onRefresh={refresh} onError={setError} onSettings={()=>openSettings('character')} onErased={threads=>{
+        onMemories={()=>navigate('storage')}/></div>:page==='companion'?<div className="page-scroll"><CompanionPanel key={boot?.active_persona_id} data={currentCompanion} persona={persona} onRefresh={refresh} onError={setError} onMemories={()=>navigate('storage')} onLifeSource={openLifeSource}/></div>:page==='sync'?<div className="page-scroll"><SyncPanel mobile={mobile} onPaired={refresh}/></div>:page==='settings'?<div className="page-scroll"><SettingsPanel key={boot?.active_persona_id??'loading'} boot={boot} voice={voice} font={font} appearance={appearance} initialSection={settingsSection} onRefresh={refresh} onError={setError}/></div>:page==='storage'?<div className="page-scroll"><StoragePanel key={boot?.active_persona_id??'loading'} personaId={boot?.active_persona_id??''} onError={setError} onRefresh={refresh} onSource={openSource} initialDiary={timelineDiary}/></div>:page==='personas'?<div className="page-scroll"><PersonaManager boot={boot} onSwitch={switchPersona} onRefresh={refresh} onError={setError} onSettings={()=>openSettings('character')} onErased={threads=>{
       setAllMessages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setImages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
@@ -516,7 +523,7 @@ function App(){
      generation={active?{started:active.started,elsewhere:active.conversation!==conversation}:undefined}
      onEdit={text=>setDrafts(old=>({...old,[conversation]:text}))} onSend={(imageConsent,videoConsent)=>void send(undefined,imageConsent,videoConsent)}
      onStop={()=>void stopCurrent()} onConfigure={()=>openSettings('api')} onSettings={()=>openSettings('voice')}/>
-   </section>{!mobile&&<CompanionRail key={boot?.active_persona_id} boot={boot} data={currentCompanion} onRefresh={refresh} onError={setError} onMemories={()=>setPage('storage')} settingsContent={<SettingsPanel compact boot={boot} voice={voice} font={font} appearance={appearance} onRefresh={refresh} onError={setError}/>}/>}</div>}
+   </section>{!mobile&&<CompanionRail key={boot?.active_persona_id} boot={boot} data={currentCompanion} onRefresh={refresh} onError={setError} onMemories={()=>navigate('storage')} onLifeSource={openLifeSource} settingsContent={<SettingsPanel compact boot={boot} voice={voice} font={font} appearance={appearance} onRefresh={refresh} onError={setError}/>}/>}</div>}
   </main>
   </div>
   <MobileNav page={page} onSelect={destination=>{if(destination==='more'){setDrawer(v=>!v);return;}navigate(destination);}}/>

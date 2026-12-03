@@ -73,6 +73,7 @@ notes = Path(f'docs/RELEASE_{version}.md')
 titles = {
     '0.1.2': 'DeepSeek娘 v0.1.2 · 记忆与人格成长更新',
     '0.1.4': 'DeepSeek娘 v0.1.4 · 安全与系统稳定性专项更新',
+    '0.1.5': 'DeepSeek娘 v0.1.5 · 现实时间与自主虚拟生活更新',
 }
 title = titles.get(version, f'DeepSeek娘 {tag}') if stable else f'{version}测试版'
 # Keep the actual ID returned by our create operation for safe failed-draft cleanup.

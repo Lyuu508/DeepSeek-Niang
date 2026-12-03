@@ -80,6 +80,31 @@ def capture_shared_memories(evidence):
         return False
 
 
+def capture_virtual_life(evidence):
+    # Return to the chat screen from the diary view before opening the drawer.
+    shell('am', 'force-stop', APP)
+    launch()
+    for _ in range(8):
+        if chat_visible():
+            break
+        time.sleep(2)
+    if not (tap('打开侧栏') and tap('关系与日常')):
+        return (False, False)
+    captured = (False, False)
+    for _ in range(12):
+        labels = {node.get(key) for node in app_nodes() for key in ('text', 'content-desc')}
+        clock, timeline = captured
+        if not clock and '虚拟生物钟' in labels:
+            clock = snapshot(evidence, 'ANDROID-RHYTHM.png')
+        if not timeline and '生活时间轴' in labels:
+            timeline = snapshot(evidence, 'ANDROID-LIFE-TIMELINE.png')
+        captured = (clock, timeline)
+        if all(captured):
+            break
+        shell('input', 'swipe', '360', '1220', '360', '690', '450')
+    return captured
+
+
 def launch():
     activity = shell('cmd', 'package', 'resolve-activity', '--brief', APP).splitlines()[-1]
     assert activity.startswith(APP + '/')
@@ -210,8 +235,9 @@ def main(original, candidate, evidence):
             shell('am', 'force-stop', APP)
             recovered = Path(temporary.name) / 'upgraded.sqlite3'
             fixture_database(recovered, remote)
-            verify(recovered, record)
-            report['sqlite_before_and_after'] = 12
+            report['schema_before'] = record['schema_before']
+            report['schema_after'] = verify(recovered, record)
+            report['sqlite_before_and_after'] = [report['schema_before'], report['schema_after']]
             report['saved_profile_chat_memory_diary_verified'] = True
             launch()
             for _ in range(8):
@@ -225,6 +251,14 @@ def main(original, candidate, evidence):
         if tuple(map(int, details['version'].split('.'))) >= (0, 1, 3):
             report['diary_view_verified'] = capture_diary(evidence)
             assert report['diary_view_verified'], 'Installed Android diary screen and write request were not verified'
+        if tuple(map(int, details['version'].split('.'))) >= (0, 1, 5):
+            try:
+                rhythm, timeline = capture_virtual_life(evidence)
+                report['rhythm_view_captured'] = rhythm
+                report['timeline_view_captured'] = timeline
+            except (OSError, subprocess.SubprocessError):
+                report['rhythm_view_captured'] = False
+                report['timeline_view_captured'] = False
     finally:
         temporary.cleanup()
         (evidence / 'ANDROID-UPGRADE.json').write_text(json.dumps(report, indent=2) + '\n')

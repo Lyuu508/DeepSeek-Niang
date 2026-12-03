@@ -18,26 +18,35 @@ fn error(e: companion_core::Error) -> ChatFailure {
 }
 #[tauri::command]
 pub async fn companion_snapshot(
-    window: tauri::Window,
     persona_id: String,
-    app_visible: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, ChatFailure> {
-    let mut store = state
+    let store = state
         .0
         .store
         .lock()
         .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?;
     let now = companion_core::chat::now_ms();
-    // Tao returns false for Window::is_focused on Android. Track the app's own
-    // WebView visibility there; the desktop still uses the native window state.
-    let foreground = if cfg!(target_os = "android") {
-        window.label() == "main" && app_visible == Some(true)
-    } else {
-        window.is_focused().unwrap_or(false)
-    };
-    store.record_life_presence(now, foreground).map_err(error)?;
-    store.companion_snapshot(&persona_id, now).map_err(error)
+    let mut snapshot = store.companion_snapshot(&persona_id, now).map_err(error)?;
+    snapshot["background_enabled"] =
+        serde_json::json!(store.background_companion_enabled().map_err(error)?);
+    Ok(snapshot)
+}
+#[tauri::command]
+pub async fn set_background_companion(
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<(), ChatFailure> {
+    if !enabled {
+        state.0.cancel_life_generation();
+    }
+    state
+        .0
+        .store
+        .lock()
+        .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?
+        .set_background_companion_enabled(enabled)
+        .map_err(error)
 }
 #[tauri::command]
 pub async fn save_companion_preferences(
