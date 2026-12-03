@@ -13,4 +13,7 @@ android {
     }
 }
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_1_8 } }
-dependencies { implementation(project(":tauri-android")) }
+dependencies {
+    implementation(project(":tauri-android"))
+    implementation("androidx.lifecycle:lifecycle-runtime:2.10.0")
+}

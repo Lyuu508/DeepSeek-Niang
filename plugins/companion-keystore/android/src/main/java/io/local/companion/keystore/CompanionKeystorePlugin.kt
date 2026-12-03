@@ -13,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import app.tauri.plugin.JSObject
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -43,9 +45,9 @@ class CompanionKeystorePlugin(private val activity: Activity) : Plugin(activity)
     @Command
     fun companionRuntime(invoke: Invoke) {
         activity.runOnUiThread {
-            val state = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
+            val state = (activity as? LifecycleOwner)?.lifecycle?.currentState
             invoke.resolve(JSObject().apply {
-                put("foreground", state?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true)
+                put("foreground", state?.isAtLeast(Lifecycle.State.STARTED) == true)
                 put("uptimeMs", android.os.SystemClock.elapsedRealtime())
                 put("timezone", java.time.ZoneId.systemDefault().id)
             })
