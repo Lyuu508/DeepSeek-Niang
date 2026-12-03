@@ -1,4 +1,47 @@
-# DeepSeek 娘 AI Companion：阶段 0 架构基线
+# DeepSeek 娘 AI Companion 架构
+
+## Agent Core 长期架构规范
+
+从 v0.1.5 开始，将 Agent Core 与界面逐步分离。Agent Core 指共享的聊天、人格、记忆、日记、关系、虚拟生活和后台任务逻辑，由现有 Rust 模块承载。Windows、Android 和未来常驻主机共用数据模型和业务规则。界面通过应用服务发出操作、接收事件和展示状态。平台宿主注入生命周期、时钟、安全凭据、模型和设备能力。
+
+### 三种长期运行模式
+
+| 模式 | 运行要求 | v0.1.4 基线 |
+| --- | --- | --- |
+| **本地独立运行（默认）** | Windows EXE 和 Android APK 内置完整核心，随应用启动，使用本机 SQLite。配置所需模型 API 后即可使用平台支持的聊天、长期记忆、日记本、人格成长、自主陪伴和虚拟生活功能。无需另装服务、执行命令或连接 NAS。 | 两端从 Tauri 启动本地 `Store`、`ChatService` 和平台凭据适配器。主动任务服从各自的平台与权限限制。 |
+| **电脑主机** | 保留 Windows 与 Android 局域网扫码配对与加密同步。Windows 可作为主要执行节点，Android 可作为交互端。两端仍支持独立本地运行。 | 已有可信设备配对、双向增量同步与部分陪伴任务的主机归属。Android 聊天当前由本机核心处理。 |
+| **NAS 常驻（可选）** | 未来由用户在 NAS、Docker 或其他常驻设备上部署同一核心。Windows 和 Android 经安全认证连接，主机承担获授权的后台任务、记忆、日记、虚拟生活和主动聊天。 | 生产部署计划纳入 v0.1.7。现有 `companion-node` 提供诊断和同步实验入口。 |
+
+### 现有分离与耦合
+
+以下结论来自 v0.1.4 发布后的 `main`（`98ed502`）源码。 [v0.1.4 审计与原生验收](V014_AUDIT.md)
+
+| 边界 | 已分离的逻辑 | 仍由界面或应用宿主承担 |
+| --- | --- | --- |
+| 数据与业务规则 | `companion-core` 管理 SQLite、迁移和备份，以及人格、关系、记忆、日记、成长、虚拟生活、任务台账等领域规则。 | Tauri 打开现有数据目录中的 `companion.sqlite3`。部分 IPC 命令直接锁定 `Store` 执行用例，尚可收敛为共享服务调用。 [存储](../crates/companion-core/src/storage.rs) · [陪伴 IPC](../apps/companion/src-tauri/src/companion.rs) |
+| 聊天与模型工作 | `ChatService` 管理流式生成、取消和模型调用，向宿主返回 `ChatEvent`。主动消息与日记的生成逻辑也在 `companion-chat`。 | Tauri 创建并持有服务，React 通过 `RuntimeAPI`、IPC 和消息通道维持交互。目前 `ChatService` 接收具体的 `DeepSeekClient`。现有 `ports.rs` 中的接口可供参考，接入程度以实际调用方为准。 [聊天服务](../crates/companion-chat/src/service.rs) · [接口](../crates/companion-core/src/ports.rs) · [界面调用](../apps/companion/src/native.ts) |
+| 调度与平台生命周期 | `companion-core` 持久化任务、租约、去重键与检查点。`companion-chat` 推进陪伴任务、调用模型及延迟投递。 | Tauri 启动约 30 秒一轮的宿主循环并传入平台条件。本地时区和 Android 前台日记所需的可见状态均经过 WebView 上报。当前任务台账和主机绑定支持现有归属规则，跨主机切换仍需设计。 [启动入口](../apps/companion/src-tauri/src/lib.rs) · [任务台账](../crates/companion-core/src/task.rs) · [日记归属](../crates/companion-core/src/companion/diary.rs) · [主动调度](../crates/companion-chat/src/proactive.rs) |
+| 配对、同步与凭据 | `companion-sync` 管理扫码配对、正常同步的 mTLS 和设备授权。核心处理人格映射、有版本的增量和删除记录。`companion-secrets` 提供凭据接口。 | Tauri 注入 Windows 系统凭据和 Android Keystore 适配器、服务发现及平台扫码入口。日记按现有同步授权交换，提供商密钥配置另行授权。 [同步协议](../crates/companion-sync/src/lib.rs) · [人格映射](../crates/companion-core/src/pairing.rs) · [增量与删除](../crates/companion-core/src/replication.rs) · [宿主适配](../apps/companion/src-tauri/src/sync.rs) |
+| 媒体与无界面宿主 | `companion-video` 与 `companion-chat` 已承载部分媒体处理与模型调用。`companion-node` 的 `check` 和 `lab-sync` 可无界面运行。 | `CloudVideoPanel` 仍串联视频计划、媒体准备、千问识别和 DeepSeek 回答。无界面入口尚无生产调度、服务生命周期和远程客户端接口。 [视频页面](../apps/companion/src/CloudVideoPanel.tsx) · [诊断入口](../crates/companion-node/src/main.rs) |
+
+### v0.1.5 渐进实施
+
+当前正式版本为 v0.1.4。这次提交记录规范和改造顺序。以下工作从 v0.1.5 起随正式功能任务按涉及的业务落地。
+
+1. 在新增或修改聊天、记忆、日记等用例时，将业务授权校验、决策和事务操作归入共享 Rust 服务。优先复用 `Store`、`ChatService` 和现有读写类型。保持现有 IPC 请求、流式事件、取消和错误语义兼容，逐步减少命令直接操作存储的用例。
+2. 在涉及主动陪伴、日记或虚拟生活的功能中，将任务选择、预算、租约、取消、检查点与恢复收敛到可独立测试的调度入口。由平台宿主提供启动、唤醒、关闭信号、时钟和能力，沿用现有授权与主动消息 5～20 秒延迟。Android 按系统允许的生命周期执行。
+3. 在相关媒体功能演进时，让界面继续负责文件选择、授权提示和进度展示。把任务状态流转、授权校验、重试和费用控制放到共享服务，让其他宿主能复用同一业务流程。Windows 桌宠、系统通知、相机和安全存储留在平台适配层。
+4. 复用无界面测试入口验证被抽出的用例，使用临时 SQLite、可注入时钟和测试提供商。涉及运行边界的变更同时回归双端无需主机的启动与本地聊天、旧档案读写和恢复、扫码同步、平台后台限制、同一任务重复触发与重启恢复。验证阶段区分核心自动化、原生构建和设备结果。
+
+### 数据延续与执行归属
+
+- 原有本机数据路径、平台应用身份、人格与业务记录 ID 延续。模式切换复用现有档案、版本、删除记录和同步检查点。需要变更数据时先生成可校验的 SQLite 一致性备份，再使用兼容事务迁移，失败可恢复。各节点各自写入本机 SQLite，通过现有认证和加密链路同步授权数据。 [数据库与迁移](DATABASE.md)
+- NAS 断连时，Windows 和 Android 可使用已同步的数据及本机已授权的模型配置继续聊天。重新连接时恢复增量同步，沿用人格映射并保留最新版本和删除记录。
+- 后台执行权单独管理。共享付费任务使用跨节点稳定的任务标识、持久化授权归属、代次和租约序号。在请求发出和接受结果时校验执行权。失联期间，本地聊天可继续，无法验证执行权的节点暂停领取共享付费任务。先核对结果不明的调用再决定是否恢复。主机交接须先保护检查点并失效旧节点的执行权，防止重复投递、重复收费和迟到结果覆盖。
+- v0.1.7 的 NAS 工作基于上述边界补齐无界面宿主、认证连接、数据导入与执行权交接，再验收网络分区、断线回退和重连。 [NAS 迁移计划](phases/08-nas-migration.md)
+
+<details>
+<summary>阶段 0 架构基线（历史记录）</summary>
 
 本地开发版本：`0.1.0-dev.0`。仅 Windows + Android；没有云数据库、常在线服务器或当前 NAS 依赖。
 以下区分**已经运行的内核原型**与**后续实现合同**。阶段 0 不等于完整客户端，实际测试见 `VALIDATION.md`。
@@ -215,3 +258,5 @@ SDK 生成的 Android 工程位于 `src-tauri/gen/android`；阶段 1 初始化�
 
 详见 `PHASE1_ACCEPTANCE.md`：Windows 与 Android 必须各自真实调用 DeepSeek、流式/取消/重试正确、本地重启不丢记录、系统密钥存储有效、人格版本一致。
 阶段 1 不以浏览器界面代替安装包验收，不要求阶段 2 网络同步或后期视频提前完成。缺少用户 Key 与真机时，保留明确“未验证”，不编造成功结果。
+
+</details>
