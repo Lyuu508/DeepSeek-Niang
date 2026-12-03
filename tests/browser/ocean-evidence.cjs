@@ -16,6 +16,13 @@ async function exerciseOcean(pageFor, shot, button) {
     const label = mobile ? 'phone' : 'desktop';
     const { page, errors } = await pageFor(platform, mobile ? [393, 852] : [1440, 900]);
     const go = async (pageId, name) => {
+      const tab = {memory:'记忆',sync:'同步'}[pageId];
+      if (tab) {
+        await go('settings','设置');
+        await button(page.getByRole('navigation',{name:'设置分类'}),tab).click();
+        await page.locator('#setting-'+pageId).waitFor();
+        return;
+      }
       const mobileName = { chat: '手机聊天', personas: '手机人格', settings: '手机设置' }[pageId];
       if (mobile && !mobileName) await button(page, '打开侧栏').click();
       if (mobile && mobileName) await button(page, mobileName).click();
@@ -25,21 +32,16 @@ async function exerciseOcean(pageFor, shot, button) {
     await page.locator('.chat-code code').waitFor();
     const selectors = [
       ['chat','聊天'], ['personas','人格管理'], ['settings','设置'],
-      ['plugins','插件管理'], ['video','视频中心'], ['storage','本地数据'],
-      ['sync','局域网同步'], ['companion','关系与日常'], ['about','关于'],
+      ['plugins','插件管理'], ['memory','记忆'],
+      ['sync','同步'], ['companion','关系与日常'], ['about','关于'],
     ];
     for (const [id,name] of selectors) {
       if (id !== 'chat') await go(id,name);
-      if (id === 'video') {
-        if (mobile) {
-          await page.getByText('海边的船', {exact:true}).click();
-          await page.getByText('镜头中出现一艘小船。', {exact:false}).first().waitFor();
-        } else {
-          const previous = page.locator('details.settings-card').filter({hasText:'旧版本地视频记录'});
-          await previous.getByText('旧版本地视频记录', {exact:true}).click();
-          await previous.getByText('海边的船 · 已完成', {exact:true}).click();
-          await previous.getByText('镜头中出现一艘小船。', {exact:true}).waitFor();
-        }
+      if (id === 'memory') {
+        const previous = page.locator('details.settings-card').filter({hasText:'旧版本地视频记录'});
+        await previous.getByText('旧版本地视频记录', {exact:true}).click();
+        await previous.getByText('海边的船 · 已完成', {exact:true}).click();
+        await previous.getByText('镜头中出现一艘小船。', {exact:true}).waitFor();
       }
       if (id === 'about') {
         await button(page,'比耶').click();

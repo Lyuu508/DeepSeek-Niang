@@ -74,7 +74,11 @@ def tap(text):
 
 def capture_shared_memories(evidence):
     try:
-        if not (tap('打开侧栏') and tap('本地数据') and tap('共同回忆')):
+        if not tap('打开侧栏'):
+            return False
+        if not (tap('本地数据') or (tap('设置') and tap('记忆'))):
+            return False
+        if not tap('共同回忆'):
             return False
         labels = {node.get(key) for node in app_nodes() for key in ('text', 'content-desc')}
         return '共同回忆时间轴' in labels and snapshot(evidence, 'ANDROID-MEMORIES.png')

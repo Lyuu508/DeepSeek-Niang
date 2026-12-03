@@ -1,4 +1,4 @@
-use companion_core::{storage::Store, video_device::VideoDeviceSlot};
+use companion_core::storage::Store;
 use companion_secrets::{SecretStore, VaultError};
 use companion_sync::{
     Error, PairProvider, PairProviderKind, ProviderHandoff, SyncService, discovery::Discovery,
@@ -17,70 +17,51 @@ fn sync_error(error: impl Into<companion_sync::Error>) -> String {
 
 pub struct PairedProviders {
     pub store: Arc<Mutex<Store>>,
-    pub qwen: Arc<dyn SecretStore>,
     pub speech: Arc<dyn SecretStore>,
 }
 
 impl PairedProviders {
-    fn vault(&self, kind: PairProviderKind) -> &dyn SecretStore {
-        match kind {
-            PairProviderKind::QwenVision => self.qwen.as_ref(),
-            PairProviderKind::Speech => self.speech.as_ref(),
-        }
-    }
-
-    fn read(
-        store: &Store,
-        kind: PairProviderKind,
-    ) -> companion_sync::Result<Option<serde_json::Value>> {
-        match kind {
-            PairProviderKind::QwenVision => store.read_video_device(VideoDeviceSlot::Provider),
-            PairProviderKind::Speech => store.read_cloud_voice(None),
-        }
-        .map_err(Error::from)
-    }
-
-    fn validate(kind: PairProviderKind, value: &serde_json::Value) -> companion_sync::Result<()> {
-        match kind {
-            PairProviderKind::QwenVision => {
-                serde_json::from_value::<companion_chat::video_cloud::QwenSettings>(value.clone())
-                    .map_err(|_| Error::Invalid)?
-                    .validate()
-                    .map_err(|_| Error::Invalid)
-            }
-            PairProviderKind::Speech => {
-                serde_json::from_value::<companion_chat::voice_cloud::SpeechSettings>(value.clone())
-                    .map_err(|_| Error::Invalid)?
-                    .validate()
-                    .map_err(|_| Error::Invalid)
-            }
-        }
+    fn settings(
+        value: &serde_json::Value,
+    ) -> companion_sync::Result<companion_chat::voice_cloud::SpeechSettings> {
+        serde_json::from_value(value.clone()).map_err(|_| Error::Invalid)
     }
 }
 
 impl ProviderHandoff for PairedProviders {
     fn snapshot(&self) -> companion_sync::Result<Vec<PairProvider>> {
         let store = self.store.lock().map_err(|_| Error::Storage)?;
-        let mut providers = Vec::new();
-        for kind in [PairProviderKind::QwenVision, PairProviderKind::Speech] {
-            let Some(settings) = Self::read(&store, kind)? else {
-                continue;
-            };
-            Self::validate(kind, &settings)?;
-            match self.vault(kind).get() {
-                Ok(key) => providers.push(PairProvider::new(kind, settings, key)),
-                Err(VaultError::Missing) => {}
-                Err(_) => return Err(Error::Vault),
-            }
+        let Some(settings) = store.read_cloud_voice(None)? else {
+            return Ok(Vec::new());
+        };
+        let typed = Self::settings(&settings)?;
+        if !typed.is_doubao() {
+            return Ok(Vec::new());
         }
-        Ok(providers)
+        typed.validate().map_err(|_| Error::Invalid)?;
+        match self.speech.get() {
+            Ok(key) => Ok(vec![PairProvider::new(
+                PairProviderKind::Speech,
+                settings,
+                key,
+            )]),
+            Err(VaultError::Missing) => Ok(Vec::new()),
+            Err(_) => Err(Error::Vault),
+        }
     }
 
     fn receive(&self, provider: PairProvider) -> companion_sync::Result<bool> {
-        Self::validate(provider.kind, &provider.settings)?;
+        if provider.kind != PairProviderKind::Speech {
+            return Ok(false);
+        }
+        let settings = Self::settings(&provider.settings)?;
+        if !settings.is_doubao() {
+            return Ok(false);
+        }
+        settings.validate().map_err(|_| Error::Invalid)?;
         let store = self.store.lock().map_err(|_| Error::Storage)?;
-        let local = Self::read(&store, provider.kind)?;
-        let vault = self.vault(provider.kind);
+        let local = store.read_cloud_voice(None)?;
+        let vault = &self.speech;
         match vault.get() {
             Ok(key) => {
                 return Ok(local.as_ref() != Some(&provider.settings)
@@ -89,7 +70,10 @@ impl ProviderHandoff for PairedProviders {
             Err(VaultError::Missing) => {}
             Err(_) => return Err(Error::Vault),
         }
-        if local.is_some_and(|value| value != provider.settings) {
+        if let Some(value) = local
+            && Self::settings(&value)?.is_doubao()
+            && value != provider.settings
+        {
             return Ok(true);
         }
         vault.set(provider.secret()).map_err(|_| Error::Vault)?;
@@ -100,12 +84,7 @@ impl ProviderHandoff for PairedProviders {
             let _ = vault.delete();
             return Err(Error::Vault);
         }
-        let stored = match provider.kind {
-            PairProviderKind::QwenVision => {
-                store.write_video_device(VideoDeviceSlot::Provider, Some(provider.settings))
-            }
-            PairProviderKind::Speech => store.write_cloud_voice_provider(provider.settings),
-        };
+        let stored = store.write_cloud_voice_provider(provider.settings);
         if let Err(error) = stored {
             let _ = vault.delete();
             return Err(error.into());
@@ -242,7 +221,7 @@ pub async fn sync_command(
                 .map_err(|_| "PAIR_ERROR".into());
             }
             "pair_scanned" => service
-                .pair_scanned(text.as_deref().ok_or("PAIR_CODE_REQUIRED")?)
+                .pair_scanned_and_schedule_sync(text.as_deref().ok_or("PAIR_CODE_REQUIRED")?)
                 .map_err(sync_error)?,
             "invite" => {
                 return serde_json::to_value(service.invite().map_err(sync_error)?)

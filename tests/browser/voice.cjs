@@ -149,6 +149,7 @@ async function open(platform) {
   });
   await check('Windows settings save the selected local voice and play a guide without a key', async () => {
     await win.getByRole('button', { name: '语音设置', exact: true }).click();
+    await win.getByText('本机语音输入与播放', { exact: true }).click();
     await win.getByLabel('离线朗读音色').selectOption('offline-zh');
     await win.getByRole('button', { name: '保存语音设置' }).click();
     await win.getByText('语音设置已保存。').waitFor();

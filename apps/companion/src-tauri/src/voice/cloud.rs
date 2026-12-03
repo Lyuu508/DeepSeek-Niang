@@ -33,14 +33,11 @@ impl CloudVoiceHost {
         let (settings, binding, key) = {
             let store = active(window, state, persona)?;
             let binding: SpeechBinding = read(&store, Some(persona))?;
-            if !binding.enabled {
+            let settings: SpeechSettings = read(&store, None)?;
+            if !binding.doubao || !binding.enabled || !settings.is_doubao() {
                 return Ok(None);
             }
-            (
-                read(&store, None)?,
-                binding,
-                self.vault.get().map_err(key_error)?,
-            )
+            (settings, binding, self.vault.get().map_err(key_error)?)
         };
         let bytes = voice_cloud::speak(&settings, &binding, &key, text, speed).await?;
         drop(active(window, state, persona)?);
@@ -73,9 +70,22 @@ pub struct CloudVoiceView {
 }
 
 fn view(store: &Store, host: &CloudVoiceHost, persona: &str) -> Reply<CloudVoiceView> {
+    let settings: SpeechSettings = read(store, None)?;
+    if !settings.is_doubao() {
+        return Ok(CloudVoiceView {
+            settings: SpeechSettings::default(),
+            binding: SpeechBinding::default(),
+            configured: false,
+        });
+    }
+    let binding: SpeechBinding = read(store, Some(persona))?;
     Ok(CloudVoiceView {
-        settings: read(store, None)?,
-        binding: read(store, Some(persona))?,
+        settings,
+        binding: if binding.doubao {
+            binding
+        } else {
+            SpeechBinding::default()
+        },
         configured: host.vault.has().map_err(key_error)?,
     })
 }
@@ -98,13 +108,14 @@ pub async fn cloud_voice_save(
     host: State<'_, CloudVoiceHost>,
     persona: String,
     settings: SpeechSettings,
-    binding: SpeechBinding,
+    mut binding: SpeechBinding,
     key: Option<String>,
     delete_key: bool,
 ) -> Reply<CloudVoiceView> {
     let _guard = host.busy.try_lock().map_err(|_| "VOICE_BUSY")?;
     settings.validate()?;
     binding.validate()?;
+    binding.doubao = true;
     let store = active(&window, &state, &persona)?;
     let old: SpeechSettings = read(&store, None)?;
     let previous = match host.vault.get() {
@@ -163,6 +174,8 @@ pub async fn cloud_voice_auto(
         .voice_preferences(&persona)
         .map_err(|_| "VOICE_STORAGE")?
         .muted
+        && read::<SpeechSettings>(&store, None)?.is_doubao()
+        && binding.doubao
         && binding.enabled
         && binding.auto
         && host.vault.has().map_err(key_error)?)

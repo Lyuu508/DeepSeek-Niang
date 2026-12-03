@@ -236,6 +236,19 @@ impl Store {
         settings: &ChatSettings,
         images: &[crate::chat_images::ChatImage],
     ) -> Result<PreparedChat> {
+        self.begin_chat_with_media(input, settings, images, None)
+    }
+
+    pub fn begin_chat_with_media(
+        &mut self,
+        input: &StartChat,
+        settings: &ChatSettings,
+        images: &[crate::chat_images::ChatImage],
+        media: Option<&crate::chat_images::VisualTurn>,
+    ) -> Result<PreparedChat> {
+        if let Some(media) = media {
+            media.validate(images)?;
+        }
         uuid(&input.request_id)?;
         uuid(&input.conversation_id)?;
         settings.validate()?;
@@ -259,10 +272,11 @@ impl Store {
             image.validate()?;
         }
         let data_profile = self.conversation_profile(&input.conversation_id)?;
-        let encoded = match images {
-            [] => serde_json::to_vec(input)?,
-            [image] => serde_json::to_vec(&(input, image))?,
-            _ => serde_json::to_vec(&(input, images))?,
+        let encoded = match (media, images) {
+            (Some(media), _) => serde_json::to_vec(&(input, images, media))?,
+            (None, []) => serde_json::to_vec(input)?,
+            (None, [image]) => serde_json::to_vec(&(input, image))?,
+            (None, _) => serde_json::to_vec(&(input, images))?,
         };
         let input_hash = sha256_hex(&encoded);
         let latest_user = if input.regenerate_user_id.is_some() {
@@ -333,6 +347,15 @@ impl Store {
                     &self.device_id,
                     &user_id,
                     images,
+                )?;
+            }
+            if let Some(media) = media {
+                crate::chat_images::attach_media(
+                    &tx,
+                    &self.profile_id,
+                    &self.device_id,
+                    &user_id,
+                    media,
                 )?;
             }
             // First real message gives an untitled conversation a useful, bounded label.
@@ -419,6 +442,43 @@ impl Store {
         finish_reason: Option<&str>,
         meter: &crate::companion::meter::ModelMeter,
     ) -> Result<bool> {
+        self.finish_chat_record(
+            request,
+            (content, None),
+            state,
+            error_code,
+            finish_reason,
+            meter,
+        )
+    }
+
+    pub fn finish_chat_with_image(
+        &mut self,
+        request: &str,
+        image: &crate::chat_images::ChatImage,
+        meter: &crate::companion::meter::ModelMeter,
+    ) -> Result<bool> {
+        image.validate()?;
+        self.finish_chat_record(
+            request,
+            ("已生成图片", Some(image)),
+            "complete",
+            None,
+            Some("image"),
+            meter,
+        )
+    }
+
+    fn finish_chat_record(
+        &mut self,
+        request: &str,
+        output: (&str, Option<&crate::chat_images::ChatImage>),
+        state: &str,
+        error_code: Option<&str>,
+        finish_reason: Option<&str>,
+        meter: &crate::companion::meter::ModelMeter,
+    ) -> Result<bool> {
+        let (content, image) = output;
         if !matches!(state, "complete" | "interrupted" | "failed")
             || content.len() > MAX_MESSAGE_BYTES
             || serde_json::to_string(content)?.len() > 48_000
@@ -457,6 +517,15 @@ impl Store {
                 &assistant,
                 Operation::Put,
                 json!({"role":"assistant","content":content,"conversation_id":conversation,"created_at_ms":created,"model_id":model,"request_id":request,"reply_to_id":user_id,"generation_id":assistant,"status":state}),
+            )?;
+        }
+        if let Some(image) = image {
+            crate::chat_images::attach(
+                &tx,
+                &self.profile_id,
+                &self.device_id,
+                &assistant,
+                std::slice::from_ref(image),
             )?;
         }
         tx.execute("UPDATE chat_requests SET state=?1,finished_at_ms=?2,error_code=?3,finish_reason=?4 WHERE id=?5",params![state,now,error_code,finish_reason,request])?;

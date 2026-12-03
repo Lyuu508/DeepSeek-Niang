@@ -153,7 +153,7 @@ export function useVoice(
     }
   }
 
-  async function play(text?: string) {
+  async function play(text?: string, localOnly = false) {
     if (!enabled || !prefs) return;
     if (current.current?.type === 'output') stop();
     if (current.current) return;
@@ -212,7 +212,7 @@ export function useVoice(
         await playTake(job, guide.audio, () => setPhase('playing'));
       } else {
         // Retain at most one prefetched section and observe every rejection immediately.
-        const load = (section: string) => voiceAPI.speak(persona, job.id, section)
+        const load = (section: string) => voiceAPI.speak(persona, job.id, section, localOnly)
           .then(value => ({ value }), error => ({ error }));
         let next = load(sections[0]);
         for (let index = 0; index < sections.length; index++) {

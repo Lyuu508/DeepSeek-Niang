@@ -16,7 +16,7 @@ class Versioning(unittest.TestCase):
                 version.next_version(value)
 
     def test_platform_versions_and_identity_match_the_single_source(self):
-        self.assertEqual(module('version').check(), {'version':'0.1.5','androidVersionCode':1016})
+        self.assertEqual(module('version').check(), {'version':'0.1.6','androidVersionCode':1017})
 
 
 class AndroidVersionSequence(unittest.TestCase):

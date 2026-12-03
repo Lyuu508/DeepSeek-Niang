@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from './OceanDesign';
 
 export const MAX_CHAT_IMAGES = 4;
@@ -33,22 +33,26 @@ export async function readTextAttachment(file: File) {
   return `【文字附件：${name}】\n${body}`;
 }
 
-export function ChatImagePreview({ conversation, id }: { conversation: string; id: string }) {
-  const [preview, setPreview] = useState<ChatImage[]>([]);
-  const [error, setError] = useState(false);
-  const [busy, setBusy] = useState(false);
-  return <div className="message-attachment">{preview.length
+export function ChatImagePreview({conversation,id,openInitially=false,onImageLoad}: {
+  conversation:string; id:string; openInitially?:boolean; onImageLoad?:()=>void;
+}) {
+  const [open,setOpen]=useState(openInitially);
+  const [preview,setPreview]=useState<ChatImage[]>();
+  useEffect(()=>{
+    if(!open)return;
+    let current=true;
+    void invoke<ChatImage[]>('chat_gallery',{conversationId:conversation,id})
+      .then(images=>{if(current)setPreview(images);})
+      .catch(()=>{if(current)setPreview([]);});
+    return ()=>{current=false;};
+  },[conversation,id,open]);
+  return <div className="message-attachment">{open
     ? <div className="message-gallery">
-      {preview.map((image, index) => <img key={index} alt={image.name} src={attachmentSource(image)}/>)}
-      <button type="button" className="image-close" onClick={() => setPreview([])}>收起图片</button>
+      {preview?.map((image,index)=><img key={index} alt={image.name} src={attachmentSource(image)} onLoad={onImageLoad}/>)}
+      {preview===undefined&&<small role="status">正在读取本机图片…</small>}
+      {preview?.length===0&&<small role="alert">图片无法读取。</small>}
+      <button type="button" className="image-close" onClick={()=>{setOpen(false);setPreview(undefined);}}>收起图片</button>
     </div>
-    : <button type="button" disabled={busy} onClick={() => {
-      setBusy(true);
-      setError(false);
-      void invoke<ChatImage[]>('chat_gallery', { conversationId: conversation, id }).then(value => {
-        setPreview(value);setError(value.length === 0);
-      }).catch(() => setError(true)).finally(() => setBusy(false));
-    }}><Icon name="picture"/>查看本机图片</button>}
-    {error && <small role="alert">图片无法读取。</small>}
+    : <button type="button" onClick={()=>setOpen(true)}><Icon name="picture"/>查看本机图片</button>}
   </div>;
 }

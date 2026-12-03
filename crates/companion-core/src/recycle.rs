@@ -529,7 +529,8 @@ fn purge(db: &Connection, decision: &Decision) -> Result<()> {
     redact_history(db, id)?;
     db.execute("DELETE FROM application_settings WHERE scope='device' AND key IN (
         SELECT 'chat_image:'||m.id FROM messages m JOIN conversation_personas c ON c.conversation_id=m.conversation_id WHERE c.persona_id=?1
-        UNION ALL SELECT 'chat_gallery:'||m.id FROM messages m JOIN conversation_personas c ON c.conversation_id=m.conversation_id WHERE c.persona_id=?1)", [id])?;
+        UNION ALL SELECT 'chat_gallery:'||m.id FROM messages m JOIN conversation_personas c ON c.conversation_id=m.conversation_id WHERE c.persona_id=?1
+        UNION ALL SELECT 'chat_media:'||m.id FROM messages m JOIN conversation_personas c ON c.conversation_id=m.conversation_id WHERE c.persona_id=?1)", [id])?;
     for (table, predicate) in CLEANUP {
         db.execute(&format!("DELETE FROM {table} WHERE {predicate}"), [id])?;
     }

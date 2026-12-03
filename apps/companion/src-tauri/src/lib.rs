@@ -1,12 +1,12 @@
 mod companion;
 #[cfg(target_os = "windows")]
 mod desktop_pet;
+mod image_generator;
 mod life_runtime;
 mod sync;
 mod update;
 #[cfg(target_os = "windows")]
 mod video;
-mod video_cloud;
 mod voice;
 use companion_chat::{
     ChatFailure,
@@ -304,10 +304,11 @@ async fn start_chat(
     on_event: Channel<ChatEvent>,
     state: State<'_, AppState>,
     window: tauri::WebviewWindow,
-    host: State<'_, video_cloud::CloudVideoHost>,
     image: Option<companion_core::chat_images::ChatImage>,
     images: Option<Vec<companion_core::chat_images::ChatImage>>,
     image_consent: Option<bool>,
+    media: Option<companion_core::chat_images::VisualTurn>,
+    generate_image: Option<bool>,
 ) -> Result<PreparedChat, ChatFailure> {
     let persona = {
         let store = state
@@ -318,6 +319,22 @@ async fn start_chat(
         store.permanent_persona(&input.conversation_id)?.id
     };
     let observer = Arc::new(move |event| on_event.send(event).is_ok());
+    if generate_image == Some(true) {
+        if window.label() != "main" || image.is_some() || images.is_some() || media.is_some() {
+            return Err(ChatFailure::new("IMAGE_PROMPT_INVALID"));
+        }
+        let generator = {
+            let store = state
+                .0
+                .store
+                .lock()
+                .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?;
+            image_generator::settings(&store)?
+        };
+        return state
+            .0
+            .start_image_generation(input, &persona, observer, generator);
+    }
     if image_consent == Some(true) {
         if window.label() != "main" || input.regenerate_user_id.is_some() || image.is_some() {
             return Err(ChatFailure::new("CHAT_IMAGE_INVALID"));
@@ -325,21 +342,13 @@ async fn start_chat(
         let images = images
             .as_deref()
             .ok_or_else(|| ChatFailure::new("CHAT_IMAGE_INVALID"))?;
-        let question = input
-            .text
-            .as_deref()
-            .ok_or_else(|| ChatFailure::new("CHAT_IMAGE_INVALID"))?;
-        let observations =
-            video_cloud::chat_image_observations(&state, &host, &persona, images, question)
-                .await
-                .map_err(ChatFailure::new)?;
-        return state.0.start_with_visual_evidence(
-            input,
-            &persona,
-            observer,
-            images,
-            &observations,
-        );
+        let media = media.unwrap_or(companion_core::chat_images::VisualTurn::Images);
+        return state
+            .0
+            .start_with_vision(input, &persona, observer, images, &media);
+    }
+    if media.is_some() {
+        return Err(ChatFailure::new("CHAT_IMAGE_INVALID"));
     }
     match (image, images) {
         (None, Some(images)) => state.0.start_with_images(input, observer, &images),
@@ -569,15 +578,10 @@ pub fn run() {
             let mut store = Store::open(directory.join("companion.sqlite3"))?;
             store.set_device_platform(std::env::consts::OS)?;
             let credentials = vault(app.handle(), &store.profile_id)?;
-            // Derive separate slots for video and cloud speech credentials.
-            let mut qwen_slot = *Uuid::parse_str(&store.profile_id)?.as_bytes();
-            qwen_slot[0] ^= 0x52;
-            qwen_slot[15] ^= 0x81;
-            let qwen_vault = vault(app.handle(), &Uuid::from_bytes(qwen_slot).to_string())?;
-            app.manage(video_cloud::CloudVideoHost::new(qwen_vault.clone()));
+            // Give Doubao its own system credential slot, distinct from the old speech provider.
             let mut voice_slot = *Uuid::parse_str(&store.profile_id)?.as_bytes();
             voice_slot[0] ^= 0x7A;
-            voice_slot[15] ^= 0x32;
+            voice_slot[15] ^= 0x33;
             let voice_vault = vault(app.handle(), &Uuid::from_bytes(voice_slot).to_string())?;
             app.manage(voice::cloud::CloudVoiceHost::new(voice_vault.clone()));
             let service = Arc::new(ChatService::new(
@@ -607,7 +611,6 @@ pub fn run() {
                 api_credentials: service.vault.clone(),
                 providers: Arc::new(sync::PairedProviders {
                     store: service.store.clone(),
-                    qwen: qwen_vault,
                     speech: voice_vault,
                 }),
                 discovery: sync::discovery(app.handle()),
@@ -660,15 +663,6 @@ pub fn run() {
             update::backup_local_database,
             update::update_download,
             update::update_install,
-            video_cloud::qwen_status,
-            video_cloud::qwen_settings,
-            video_cloud::qwen_connection_test,
-            video_cloud::cloud_video_status,
-            video_cloud::cloud_video_plan,
-            video_cloud::cloud_video_recognize,
-            video_cloud::cloud_video_answer,
-            video_cloud::cloud_video_clear,
-            video_cloud::cloud_video_save_chat,
             due_plugin_reminders,
             sync::sync_status,
             sync::sync_command,
@@ -681,6 +675,8 @@ pub fn run() {
             delete_api_key,
             vault_self_test,
             start_chat,
+            image_generator::image_generator_config,
+            image_generator::image_generator_checkpoints,
             stop_generation,
             diagnostics,
             remember_device_clock,

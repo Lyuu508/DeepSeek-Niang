@@ -207,7 +207,8 @@ async function exercisePhone() {
   await page.waitForFunction(()=>getComputedStyle(document.documentElement).fontSize==='22.4px');
   await button(page,'手机设置').click();
   await button(page,'标准').click();
-  await page.getByRole('navigation',{name:'设置分类'}).getByRole('button',{name:'聊天与人设',exact:true}).click();
+  await button(page,'手机人格').click();
+  await button(page,'编辑人物设定').click();
   await page.getByLabel('对话模式',{exact:true}).selectOption('free');
   await shot(page,'dialogue-free');
   await page.getByLabel('对话模式',{exact:true}).selectOption('custom');

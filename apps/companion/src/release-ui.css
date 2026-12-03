@@ -5,31 +5,18 @@
   --card-shadow: 0 8px 24px color-mix(in srgb, var(--button-accent) 9%, transparent);
 }
 
-.app[data-platform=desktop] :is(.sidebar-bottom, .settings-index, .rail-tabs, .segment-control, .palette-options,
-    .settings-card, .message-foot, .composer-attachments, .persona-tile, .confirmation-actions, .expression-gallery) button:not(.primary, .danger, .send-button, .stop-button, [data-danger=true]) {
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  transition: background-color var(--interaction-time), color var(--interaction-time), transform var(--interaction-time);
-}
 .app[data-platform=desktop] :is(.sidebar-bottom, .settings-index, .rail-tabs, .segment-control, .palette-options, .expression-gallery) button:is([aria-current], [aria-pressed=true]) {
   background: var(--nav-fill);
   color: var(--blue);
   font-weight: 690;
 }
-.app[data-platform=desktop] .companion-rail .rail-tabs button[aria-current] {
-  color: var(--button-on-accent);
-  background: linear-gradient(120deg, var(--button-accent), var(--button-accent-end));
-}
-.app[data-platform=desktop] .sidebar-bottom .ocean-icon { color: currentColor; }
-.app[data-platform=desktop] :is(.header-actions,.suggestions) button:not(.primary) { box-shadow: none; background: color-mix(in srgb,var(--surface) 58%,transparent); }
 .app[data-platform=desktop] .sidebar-bottom > button { font-size: max(.88rem, var(--font-ui)); min-height: 38px; }
 .app[data-platform=desktop] button:not(:disabled, .drawer-backdrop):active { transform: scale(.98); }
 .app button .ocean-icon { flex: none; }
 .app :is(.settings-card, .persona-tile, .companion-rail, .composer, .about-hero, .ocean-page-heading) { box-shadow: var(--card-shadow); }
 
 .app .settings-index {
-  display: flex; gap: .22rem; padding: .38rem;
+  display: flex; flex-wrap: wrap; gap: .38rem; padding: .38rem;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface-soft) 65%, transparent);
 }
@@ -69,7 +56,7 @@
 .app .font-segments button { flex-basis: 3.3rem; }
 
 .app .chat-layout { gap: 0; }
-.app[data-platform=desktop] .chat-layout .companion-rail { width: clamp(18rem, 30.6vw, 27rem); margin: .65rem .78rem .72rem .13rem; }
+.app[data-platform=desktop] .chat-layout .companion-rail { width: clamp(17.5rem, 26vw, 24rem); align-self: flex-start; max-height: calc(100% - 1.37rem); margin: .65rem .78rem .72rem .13rem; overflow: auto; }
 .app .chat-main .message-scroll { padding-inline: clamp(.9rem, 2.1vw, 2rem); }
 .app .chat-scenery { opacity: calc(var(--art-tone) * .62); }
 .app .message .bubble { box-shadow: 0 3px 9px color-mix(in srgb,var(--blue) 8%,transparent); font-weight: 450; }
@@ -161,20 +148,6 @@
 .app :is(main, header, aside, dialog, .drawer) button:not(.primary, .danger, .send-button, .stop-button, .drawer-backdrop) {
   transition: background var(--interaction-time), border-color var(--interaction-time), color var(--interaction-time),
     box-shadow var(--interaction-time), transform 140ms ease;
-}
-.app[data-platform=desktop] :is(main, header, aside, dialog)
-  button:not(.primary, .danger, .send-button, .stop-button, .drawer-backdrop, .file-drop, [data-danger=true], [aria-current]:not([aria-current=false]), [aria-pressed=true]) {
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-@media (hover:hover) {
-  .app[data-platform=desktop] :is(main, header, aside, dialog)
-    button:not(:disabled, .primary, .danger, .send-button, .stop-button, .drawer-backdrop, [data-danger=true]):hover {
-    background: radial-gradient(ellipse at var(--button-x, 50%) var(--button-y, 50%), var(--soft), transparent 88%);
-    border-color: color-mix(in srgb, var(--blue) 16%, transparent);
-    color: var(--blue);
-  }
 }
 .app :is(main, header, aside, dialog) button:focus-visible {
   outline: 2px solid var(--focus);
@@ -275,11 +248,6 @@
 .app .message-meta time { color: var(--muted); font-size: .72rem; }
 .app .message-foot { color: var(--muted); }
 
-@media (hover:hover) and (pointer:fine) {
-  .app[data-platform=desktop] .message-foot button { opacity: 0; transition: opacity var(--motion-quick); }
-  .app[data-platform=desktop] .message:is(:hover,:focus-within) .message-foot button { opacity: 1; }
-}
-
 .app[data-platform] main :is(.persona-actions, .persona-menu, .plugin-examples) button:not(.primary,.danger,[data-danger=true]) {
   display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
   min-height: 40px; padding: .45rem .7rem; line-height: 1.4; border-radius: var(--radius-small);
@@ -289,7 +257,7 @@
 .app[data-platform] .persona-tile .persona-actions button { width: auto; }
 .app .plugin-examples { gap: .48rem; }
 .app .companion-content .settings-card { padding: clamp(.88rem, 2vw, 1.3rem); margin-block-end: .8rem; }
-.app .companion-content .companion-status-grid { gap: .8rem; margin-block-end: .8rem; align-items: start; }
+.app .companion-content .companion-status-grid { gap: .85rem; margin-block-end: .95rem; align-items: stretch; }
 .app .companion-content .companion-status-grid .settings-card { margin: 0; }
 .app .companion-rail .rail-content { padding: .72rem; }
 .app .rail-content .rail-settings .settings-card {
@@ -398,3 +366,29 @@
 .diary-notebook > .field-help { margin-block: 0; }
 .diary-filters > label { margin-block: .25rem; }
 .diary-more-filters { margin-block: .25rem; }
+
+.app .companion-rail .companion-showcase { max-height: 23rem; flex: none; }
+
+.app .companion-overview { padding: .95rem; display: grid; gap: .65rem; }
+.app .companion-overview h2 { margin: 0; font-size: 1.18em; overflow-wrap: anywhere; }
+.app .companion-overview dl { display: grid; gap: .5rem; margin: 0; padding-top: .52rem; border-top: 1px solid var(--line); }
+.app .companion-overview dl div { display: grid; grid-template-columns: auto minmax(0,1fr); gap: .5rem; align-items: baseline; }
+.app .companion-overview dt { display: flex; gap: .35rem; align-items: center; color: var(--muted); }
+.app .companion-overview dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
+.app .settings-memory-content .memory-tabs { display: flex; flex-wrap: wrap; gap: .45rem; margin: .65rem 0 .95rem; }
+.app .settings-memory-content .memory-tabs button { min-height: 38px; padding: .4rem .68rem; }
+.app[data-platform=android] .settings-memory-content .memory-tabs button { min-height: 44px; }
+.app .settings-workbench-body .sync-panel { padding: 0; }
+.app .companion-content .bond-card { margin-top: .25rem; }
+.app .persona-chat-editor { display: grid; gap: .7rem; }
+
+.app .qr-modal { width: min(540px, calc(100vw - 24px)); }
+.app .qr-modal .pair-qr {
+  display: block;
+  inline-size: min(425px, 100%, max(190px, calc(100dvh - 14rem)));
+  max-block-size: none;
+  aspect-ratio: 1;
+  margin: .65rem auto;
+  padding: 0;
+  image-rendering: pixelated;
+}

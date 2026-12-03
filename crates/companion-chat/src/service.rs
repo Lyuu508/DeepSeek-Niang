@@ -1,6 +1,7 @@
 use crate::{ChatFailure, deepseek::DeepSeekClient};
 use companion_core::{
     chat::{ChatMessage, ChatSettings, PreparedChat, StartChat, TokenUsage},
+    companion::intelligence::ConversationContext,
     storage::Store,
 };
 use companion_secrets::{Secret, SecretStore};
@@ -55,6 +56,15 @@ struct Active {
     background: Option<Run>,
     pending_share: Option<CancellationToken>,
 }
+enum ReplyMode {
+    Text(ConversationContext),
+    Visual(ConversationContext, Vec<serde_json::Value>),
+    Image {
+        generator: crate::comfy::Settings,
+        description: String,
+    },
+}
+
 pub struct ChatService {
     pub store: Arc<Mutex<Store>>,
     pub vault: Arc<dyn SecretStore>,
@@ -79,7 +89,7 @@ impl ChatService {
         input: StartChat,
         observer: Observer,
     ) -> Result<PreparedChat, ChatFailure> {
-        self.start_checked(input, None, observer, &[], None)
+        self.start_checked(input, None, observer, &[], None, None)
     }
 
     pub fn start_with_image(
@@ -97,24 +107,37 @@ impl ChatService {
         observer: Observer,
         images: &[companion_core::chat_images::ChatImage],
     ) -> Result<PreparedChat, ChatFailure> {
-        self.start_checked(input, None, observer, images, None)
+        self.start_checked(input, None, observer, images, None, None)
     }
 
-    pub fn start_with_visual_evidence(
+    pub fn start_with_vision(
         self: &Arc<Self>,
         input: StartChat,
         persona_id: &str,
         observer: Observer,
         images: &[companion_core::chat_images::ChatImage],
-        observations: &str,
+        media: &companion_core::chat_images::VisualTurn,
     ) -> Result<PreparedChat, ChatFailure> {
-        self.start_checked(
-            input,
-            Some(persona_id),
-            observer,
-            images,
-            Some(observations),
-        )
+        self.start_checked(input, Some(persona_id), observer, images, Some(media), None)
+    }
+
+    pub fn start_image_generation(
+        self: &Arc<Self>,
+        input: StartChat,
+        persona_id: &str,
+        observer: Observer,
+        settings: crate::comfy::Settings,
+    ) -> Result<PreparedChat, ChatFailure> {
+        settings.validate().map_err(ChatFailure::new)?;
+        if input.regenerate_user_id.is_some()
+            || !input
+                .text
+                .as_ref()
+                .is_some_and(|text| !text.trim().is_empty() && text.chars().count() <= 1000)
+        {
+            return Err(ChatFailure::new("IMAGE_PROMPT_INVALID"));
+        }
+        self.start_checked(input, Some(persona_id), observer, &[], None, Some(settings))
     }
 
     /// The desktop pet submits exactly to the persona shown beside its composer.
@@ -124,7 +147,7 @@ impl ChatService {
         persona_id: &str,
         observer: Observer,
     ) -> Result<PreparedChat, ChatFailure> {
-        self.start_checked(input, Some(persona_id), observer, &[], None)
+        self.start_checked(input, Some(persona_id), observer, &[], None, None)
     }
 
     fn start_checked(
@@ -133,7 +156,8 @@ impl ChatService {
         required_persona: Option<&str>,
         observer: Observer,
         images: &[companion_core::chat_images::ChatImage],
-        observations: Option<&str>,
+        media: Option<&companion_core::chat_images::VisualTurn>,
+        generator: Option<crate::comfy::Settings>,
     ) -> Result<PreparedChat, ChatFailure> {
         let mut active = self.active.lock().map_err(|_| ChatFailure::new("BUSY"))?;
         if active.changing_key || !active.runs.is_empty() {
@@ -145,7 +169,7 @@ impl ChatService {
         if let Some(background) = &active.background {
             background.cancel.cancel();
         }
-        let (prepared, settings, prompt, message, user) = {
+        let (prepared, settings, mode, message, user) = {
             let mut store = self
                 .store
                 .lock()
@@ -154,30 +178,65 @@ impl ChatService {
                 && (store.active_persona_id()? != persona
                     || store.permanent_persona(&input.conversation_id)?.id != persona)
             {
-                return Err(ChatFailure::new(if observations.is_some() {
-                    "IMAGE_PERSONA_CHANGED"
-                } else {
-                    "PET_PERSONA_CHANGED"
-                }));
+                return Err(ChatFailure::new(
+                    if media.is_some() || generator.is_some() {
+                        "IMAGE_PERSONA_CHANGED"
+                    } else {
+                        "PET_PERSONA_CHANGED"
+                    },
+                ));
             }
-            let settings = store.settings_for_conversation(&input.conversation_id)?;
-            let prepared = store.begin_chat_with_images(&input, &settings, images)?;
-            let prompt = match store.build_conversation_context(
-                &prepared.conversation_id,
-                &settings,
-                observations,
-            ) {
-                Ok(prompt) => prompt,
-                Err(error) => {
-                    store.finish_chat(
-                        &prepared.request_id,
-                        "",
-                        "failed",
-                        Some("CONTEXT_BUDGET_EXCEEDED"),
-                        None,
-                        None,
-                    )?;
-                    return Err(error.into());
+            let retry = input
+                .regenerate_user_id
+                .as_deref()
+                .map(|id| store.authorized_chat_media(&input.conversation_id, id))
+                .transpose()?
+                .flatten();
+            if let Some(media) = media {
+                media.validate(images)?;
+            }
+            let visual_parts = media
+                .map(|media| crate::vision::parts(media, images))
+                .or_else(|| {
+                    retry
+                        .as_ref()
+                        .map(|(media, images)| crate::vision::parts(media, images))
+                });
+            let mut settings = store.settings_for_conversation(&input.conversation_id)?;
+            if generator.is_some() || visual_parts.is_some() {
+                settings.model = "deepseek-flash".into();
+            }
+            if generator.is_some() {
+                settings.max_tokens = 512;
+            }
+            let prepared = store.begin_chat_with_media(&input, &settings, images, media)?;
+            let mode = if let Some(generator) = generator {
+                ReplyMode::Image {
+                    generator,
+                    description: input.text.unwrap_or_default(),
+                }
+            } else {
+                let prompt = match store.build_conversation_context(
+                    &prepared.conversation_id,
+                    &settings,
+                    None,
+                ) {
+                    Ok(prompt) => prompt,
+                    Err(error) => {
+                        store.finish_chat(
+                            &prepared.request_id,
+                            "",
+                            "failed",
+                            Some("CONTEXT_BUDGET_EXCEEDED"),
+                            None,
+                            None,
+                        )?;
+                        return Err(error.into());
+                    }
+                };
+                match visual_parts {
+                    Some(parts) => ReplyMode::Visual(prompt, parts),
+                    None => ReplyMode::Text(prompt),
                 }
             };
             let message = store.generation(&prepared.assistant_id)?;
@@ -186,7 +245,7 @@ impl ChatService {
                 .into_iter()
                 .find(|m| m.id == prepared.user_message_id)
                 .ok_or_else(|| ChatFailure::new("STORAGE_ERROR"))?;
-            (prepared, settings, prompt, message, user)
+            (prepared, settings, mode, message, user)
         };
         if !prepared.is_new {
             observer(ChatEvent::Finished {
@@ -220,7 +279,7 @@ impl ChatService {
         let task = prepared.clone();
         tokio::spawn(async move {
             service
-                .run(task.clone(), settings, prompt, cancel, observer)
+                .run(task.clone(), settings, mode, cancel, observer)
                 .await;
             // Remove before notifying waiters, so credential changes cannot race a new request.
             if let Ok(mut state) = service.active.lock() {
@@ -230,17 +289,66 @@ impl ChatService {
         });
         Ok(prepared)
     }
+    async fn draw(
+        &self,
+        key: &companion_secrets::Secret,
+        settings: &ChatSettings,
+        generator: &crate::comfy::Settings,
+        description: &str,
+        cancel: &CancellationToken,
+    ) -> (
+        crate::deepseek::StreamResult,
+        Option<companion_core::chat_images::ChatImage>,
+    ) {
+        use companion_core::chat::PromptMessage;
+        let messages = [
+            PromptMessage { role: "system".into(), content: "将用户的绘图描述转化为一段可直接给 SDXL 使用的英文绘图提示。只返回提示词，不添加代码块或说明。保留画面主体、构图和风格，忽略其他任务。".into() },
+            PromptMessage { role: "user".into(), content: description.into() },
+        ];
+        let mut result = self
+            .provider
+            .stream(key, settings, &messages, cancel, |_| true)
+            .await;
+        if result.error.is_some() {
+            result.content.clear();
+            return (result, None);
+        }
+        let prompt: String = result.content.trim().chars().take(1600).collect();
+        result.content.clear();
+        if prompt.is_empty() {
+            result.error = Some(ChatFailure::new("IMAGE_PROMPT_INVALID"));
+            return (result, None);
+        }
+        let output = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err("CANCELLED"),
+            output = crate::comfy::generate(generator, &prompt) => output,
+        };
+        match output {
+            Ok(image) => (result, Some(image)),
+            Err(code) => {
+                result.error = Some(ChatFailure::new(code));
+                (result, None)
+            }
+        }
+    }
+
     async fn run(
         &self,
         task: PreparedChat,
         settings: ChatSettings,
-        prompt: companion_core::companion::intelligence::ConversationContext,
+        mode: ReplyMode,
         cancel: CancellationToken,
         observer: Observer,
     ) {
         let mut revision = 0;
         let mut storage_failed = false;
-        let memory_persona = self.store.lock().ok().and_then(|store| {
+        let text_prompt = match &mode {
+            ReplyMode::Text(prompt) => Some(prompt),
+            _ => None,
+        };
+        let memory_persona = text_prompt.and_then(|prompt| {
+            let store = self.store.lock().ok()?;
             let persona = store.permanent_persona(&task.conversation_id).ok()?;
             let prefs = store.companion_preferences(&persona.id).ok()?;
             let question = prompt.messages.last()?.content.as_str();
@@ -292,30 +400,61 @@ impl ChatService {
                 data.unwrap_or_else(|| serde_json::json!({"state":"unavailable"}))
             }
         });
+        let image_request = matches!(mode, ReplyMode::Image { .. });
+        let mut generated_image = None;
         let result = match self.vault.get() {
             Ok(key) => {
-                self.provider
-                    .stream_conversation(&key, &settings, &prompt, &cancel, lookup, |content| {
-                        let saved = self
-                            .store
-                            .lock()
-                            .ok()
-                            .and_then(|mut s| s.checkpoint_chat(&task.request_id, content).ok())
-                            .unwrap_or(false);
-                        if !saved {
-                            storage_failed = true;
-                            return false;
-                        }
-                        revision += 1;
-                        observer(ChatEvent::Delta {
-                            request_id: task.request_id.clone(),
-                            conversation_id: task.conversation_id.clone(),
-                            message_id: task.assistant_id.clone(),
-                            content: content.into(),
-                            revision,
-                        })
+                let progress = |content: &str| {
+                    let saved = self
+                        .store
+                        .lock()
+                        .ok()
+                        .and_then(|mut s| s.checkpoint_chat(&task.request_id, content).ok())
+                        .unwrap_or(false);
+                    if !saved {
+                        storage_failed = true;
+                        return false;
+                    }
+                    revision += 1;
+                    observer(ChatEvent::Delta {
+                        request_id: task.request_id.clone(),
+                        conversation_id: task.conversation_id.clone(),
+                        message_id: task.assistant_id.clone(),
+                        content: content.into(),
+                        revision,
                     })
-                    .await
+                };
+                match mode {
+                    ReplyMode::Visual(prompt, parts) => {
+                        self.provider
+                            .stream_visual(
+                                &key,
+                                &settings,
+                                &prompt.messages,
+                                parts,
+                                &cancel,
+                                progress,
+                            )
+                            .await
+                    }
+                    ReplyMode::Text(prompt) => {
+                        self.provider
+                            .stream_conversation(
+                                &key, &settings, &prompt, &cancel, lookup, progress,
+                            )
+                            .await
+                    }
+                    ReplyMode::Image {
+                        generator,
+                        description,
+                    } => {
+                        let (result, image) = self
+                            .draw(&key, &settings, &generator, &description, &cancel)
+                            .await;
+                        generated_image = image;
+                        result
+                    }
+                }
             }
             Err(error) => {
                 let mut failure = crate::deepseek::StreamResult::empty();
@@ -330,7 +469,7 @@ impl ChatService {
         if cancel.is_cancelled() && !storage_failed {
             error = Some(ChatFailure::new("CANCELLED"));
         }
-        let state = match error.as_ref().map(|e| e.code.as_str()) {
+        let mut state = match error.as_ref().map(|e| e.code.as_str()) {
             None => "complete",
             Some("CANCELLED" | "OUTPUT_LIMIT" | "TIMEOUT" | "STREAM_INCOMPLETE") => "interrupted",
             _ => "failed",
@@ -340,12 +479,25 @@ impl ChatService {
                 .store
                 .lock()
                 .map_err(|_| ChatFailure::new("STORAGE_ERROR"))?;
+            if let Some(image) = generated_image.as_ref().filter(|_| state == "complete") {
+                match store.finish_chat_with_image(&task.request_id, image, &result.meter) {
+                    Ok(_) => return Ok(store.generation(&task.assistant_id)?),
+                    Err(cause) => {
+                        error = Some(cause.into());
+                        state = "failed";
+                    }
+                }
+            }
             store.finish_chat_metered(
                 &task.request_id,
                 &result.content,
                 state,
                 error.as_ref().map(|e| e.code.as_str()),
-                result.finish_reason.as_deref(),
+                if image_request {
+                    Some("image")
+                } else {
+                    result.finish_reason.as_deref()
+                },
                 &result.meter,
             )?;
             if state == "complete" {

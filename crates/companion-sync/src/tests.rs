@@ -767,7 +767,16 @@ fn quick_scan_real_tls_pairs_once_and_syncs_without_extra_confirmation() {
     let address = format!("127.0.0.1:{}", pc.port);
     let code = pc.make_invite(vec![address], true, false).unwrap();
     assert!(pc.status().unwrap().pairing_code_active);
-    phone.pair_scanned(&code.text).unwrap();
+    phone.pair_scanned_and_schedule_sync(&code.text).unwrap();
+    assert!(
+        phone
+            .store
+            .lock()
+            .unwrap()
+            .lan_peer(&pc.identity.public.id)
+            .unwrap()
+            .is_some()
+    );
     phone.tick().unwrap();
     assert!(!pc.status().unwrap().pairing_code_active);
     assert!(
@@ -816,11 +825,25 @@ fn quick_scan_real_tls_pairs_once_and_syncs_without_extra_confirmation() {
     let qr = pc
         .make_invite(vec![format!("192.168.1.20:{}", pc.port)], true, false)
         .unwrap();
+    let invite = invitation::decode(&qr.text).unwrap();
+    assert_eq!(invite.identity.certificate, pc.identity.public.certificate);
+    assert_eq!(invite.identity.name, "Windows 电脑");
+    let legacy = serde_json::to_string(&invite).unwrap();
+    assert_eq!(
+        invitation::decode(&legacy).unwrap().identity.id,
+        invite.identity.id
+    );
+    let compact_width = qrcode::QrCode::new(qr.text.as_bytes()).unwrap().width();
+    let legacy_width = qrcode::QrCode::new(legacy.as_bytes()).unwrap().width();
+    assert!(
+        compact_width * 10 <= legacy_width * 8,
+        "QR width comparison: {legacy_width} -> {compact_width}"
+    );
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache/phase2-quick-qr.json");
     std::fs::write(
         path,
-        serde_json::to_vec(&serde_json::json!({"text":qr.text,"svg":qr.svg})).unwrap(),
+        serde_json::to_vec(&serde_json::json!({"text":qr.text,"svg":qr.svg,"compact_width":compact_width,"legacy_width":legacy_width})).unwrap(),
     )
     .unwrap();
     pc.stop();
@@ -859,7 +882,7 @@ fn scan_validates_all_endpoints_before_any_network_request() {
     let code = pc
         .make_invite(vec![format!("127.0.0.1:{}", pc.port)], true, false)
         .unwrap();
-    let original: serde_json::Value = serde_json::from_str(&code.text).unwrap();
+    let original = serde_json::to_value(invitation::decode(&code.text).unwrap()).unwrap();
     for invalid in [
         "8.8.8.8:443",
         "example.com:443",
@@ -890,7 +913,7 @@ fn quick_qr_expiry_cancellation_and_attempt_limit_are_enforced() {
     pc.cancel_pair();
     assert!(phone.pair_scanned(&code.text).is_err());
     let code = pc.make_invite(endpoints, true, false).unwrap();
-    let mut invalid: serde_json::Value = serde_json::from_str(&code.text).unwrap();
+    let mut invalid = serde_json::to_value(invitation::decode(&code.text).unwrap()).unwrap();
     invalid["token"] = serde_json::json!("00".repeat(32));
     for _ in 0..5 {
         assert!(phone.pair_scanned(&invalid.to_string()).is_err());
@@ -1567,7 +1590,7 @@ fn key_handoff_rejects_anonymous_other_device_wrong_token_expiry_and_revocation(
     phone.pair_scanned(&qr.text).unwrap();
     trust(&pc, &other);
     trust(&other, &pc);
-    let invite: Invitation = serde_json::from_str(&qr.text).unwrap();
+    let invite: Invitation = invitation::decode(&qr.text).unwrap();
     let request = |token: String| AuthenticatedRequest::CredentialHandoff {
         session: invite.session.clone(),
         token,
@@ -2124,7 +2147,7 @@ fn bootstrap_does_not_authorize_data_and_pairing_does_not_grant_credentials() {
     let qr = host
         .make_invite(vec![endpoint.clone()], true, false)
         .unwrap();
-    let invite: Invitation = serde_json::from_str(&qr.text).unwrap();
+    let invite: Invitation = invitation::decode(&qr.text).unwrap();
     assert!(!invite.credentials);
     let request = AuthenticatedRequest::Exchange {
         schema: companion_core::storage::SCHEMA_VERSION,

@@ -135,6 +135,167 @@ fn json_response(value: Value) -> Plan {
 }
 
 #[tokio::test]
+async fn only_approved_media_reaches_flash_and_retry_keeps_the_timed_frames() {
+    use companion_core::chat_images::{ChatImage, VisualTurn};
+
+    let (endpoint, requests, task) = server(vec![
+        success("文字回复"),
+        success("抽样画面回复"),
+        success("重新识别抽样画面"),
+    ])
+    .await;
+    let (service, _) = service(endpoint);
+    let persona = service.store.lock().unwrap().personas().unwrap().remove(0);
+    let thread = &persona.main_conversation_id;
+    let (observe, mut rx) = observer();
+    let gallery = [ChatImage {
+        name: "本机附件.jpg".into(),
+        jpeg: "/9j/2Q==".into(),
+    }];
+    service
+        .start_with_images(input(thread, "仅本机保存"), observe.clone(), &gallery)
+        .unwrap();
+    assert_eq!(final_event(&mut rx).await.state, "complete");
+    idle(&service).await;
+    let media = VisualTurn::Video {
+        duration_ms: 4000,
+        times_ms: vec![1500],
+    };
+    let prepared = service
+        .start_with_vision(
+            input(thread, "第二秒看到什么？"),
+            &persona.id,
+            observe.clone(),
+            &gallery,
+            &media,
+        )
+        .unwrap();
+    assert_eq!(final_event(&mut rx).await.content, "抽样画面回复");
+    idle(&service).await;
+    service
+        .start(
+            StartChat {
+                request_id: Uuid::new_v4().to_string(),
+                conversation_id: thread.clone(),
+                text: None,
+                regenerate_user_id: Some(prepared.user_message_id),
+            },
+            observe,
+        )
+        .unwrap();
+    assert_eq!(final_event(&mut rx).await.content, "重新识别抽样画面");
+    task.await.unwrap();
+    let captured = requests.lock().unwrap();
+    assert!(!captured[0].body.to_string().contains("/9j/2Q=="));
+    for call in &captured[1..] {
+        assert_eq!(call.body["model"], "deepseek-flash");
+        let messages = call.body["messages"].as_array().unwrap();
+        assert!(
+            messages[..messages.len() - 1]
+                .iter()
+                .all(|message| message["content"].is_string())
+        );
+        let parts = messages.last().unwrap()["content"].as_array().unwrap();
+        assert!(
+            parts[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("第二秒看到什么")
+        );
+        assert!(parts[2]["text"].as_str().unwrap().contains("1.50"));
+        assert_eq!(
+            parts[3]["image_url"]["url"],
+            "data:image/jpeg;base64,/9j/2Q=="
+        );
+    }
+}
+
+#[tokio::test]
+async fn image_generation_sends_a_prompt_and_saves_the_image_in_the_same_turn() {
+    let (endpoint, requests, task) = server(vec![success("ocean, blue sky, watercolor")]).await;
+    let (service, _) = service(endpoint);
+    let persona = service.store.lock().unwrap().personas().unwrap().remove(0);
+    let thread = &persona.main_conversation_id;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let generator = crate::comfy::Settings {
+        endpoint: format!("http://{}", listener.local_addr().unwrap()),
+        checkpoint: "fixture.safetensors".into(),
+    };
+    let image = b"\xff\xd8\xfffixture-image\xff\xd9";
+    let worker = tokio::spawn(async move {
+        let id = Uuid::new_v4().to_string();
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let request = read_request(&mut socket).await;
+        assert!(request.headers.starts_with("POST /prompt HTTP/1.1"));
+        assert!(
+            !request
+                .headers
+                .to_ascii_lowercase()
+                .contains("authorization:")
+        );
+        let graph = &request.body["prompt"];
+        assert_eq!(graph["2"]["inputs"]["text"], "ocean, blue sky, watercolor");
+        assert_eq!(graph["4"]["inputs"]["batch_size"], 1);
+        let prefix = graph["7"]["inputs"]["filename_prefix"].as_str().unwrap();
+        let filename = format!("{prefix}_00001_.png");
+        write_fixture_body(socket, json!({"prompt_id":id}).to_string().as_bytes()).await;
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let request = read_request(&mut socket).await;
+        assert!(
+            request
+                .headers
+                .starts_with(&format!("GET /history/{id} HTTP/1.1"))
+        );
+        let history = json!({id:{"outputs":{"7":{"images":[{"filename":filename,"type":"output","subfolder":""}]}}}});
+        write_fixture_body(socket, history.to_string().as_bytes()).await;
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let request = read_request(&mut socket).await;
+        assert!(request.headers.starts_with(&format!(
+            "GET /view?filename={filename}&type=output&preview=jpeg%3B68 HTTP/1.1"
+        )));
+        write_fixture_body(socket, image).await;
+    });
+    let (observe, mut rx) = observer();
+    let prepared = service
+        .start_image_generation(input(thread, "画一幅海景"), &persona.id, observe, generator)
+        .unwrap();
+    let finished = final_event(&mut rx).await;
+    assert_eq!(finished.id, prepared.assistant_id);
+    assert_eq!(finished.finish_reason.as_deref(), Some("image"));
+    assert_eq!(finished.state, "complete");
+    worker.await.unwrap();
+    task.await.unwrap();
+    let store = service.store.lock().unwrap();
+    assert_eq!(
+        store
+            .local_chat_image(thread, &finished.id)
+            .unwrap()
+            .unwrap()
+            .jpeg_bytes()
+            .unwrap(),
+        image
+    );
+    assert_eq!(store.usage_summary().unwrap().measured_requests, 1);
+    let captured = requests.lock().unwrap();
+    assert_eq!(captured[0].body["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(captured[0].body["messages"][1]["content"], "画一幅海景");
+}
+
+async fn write_fixture_body(mut socket: TcpStream, body: &[u8]) {
+    socket
+        .write_all(
+            format!(
+                "HTTP/1.1 200 Fixture\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    socket.write_all(body).await.unwrap();
+}
+
+#[tokio::test]
 async fn approved_gallery_sends_actual_picture_bytes_to_vision_only() {
     use crate::video_cloud::QwenClient;
     use base64::{Engine, engine::general_purpose::STANDARD};

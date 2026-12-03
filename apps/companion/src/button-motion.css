@@ -7,6 +7,7 @@
   isolation: isolate;
   background: linear-gradient(125deg, var(--surface), var(--control-tint));
   color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--button-tone) 27%, var(--line));
   border-radius: var(--radius-control);
   box-shadow: var(--control-shadow);
   transition: background-color var(--motion-duration), color var(--motion-duration), box-shadow var(--motion-duration);
@@ -42,4 +43,15 @@
 }
 :is(.app[data-platform=desktop], .pet) button:not(.drawer-backdrop, .pet-face, :disabled):active::before {
   background: var(--control-pressed);
+}
+
+/* Keep each target's outline visible through the rest, hover and keyboard states. */
+.app[data-platform=desktop] :is(main,header,aside,dialog) button:not(.drawer-backdrop) {
+  border: 1px solid color-mix(in srgb, var(--button-tone,var(--blue)) 27%, var(--line));
+}
+.app[data-platform=desktop] :is(main,header,aside,dialog) button:disabled {
+  border-color: var(--line);
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.app[data-platform=desktop], .pet) button::before { transition: none; }
 }

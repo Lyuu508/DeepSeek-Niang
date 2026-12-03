@@ -1,18 +1,7 @@
-export const clipLimit = 12 * 1024 * 1024;
-const readLimit = 128 * 1024 * 1024;
-export type Plan = { focus: string; start_ms: number; end_ms: number };
-export type VideoMode = 'clip' | 'frames';
-type Frame = { at_ms: number; jpeg: string };
-export type VideoInput = { kind: 'clip'; mp4: string } | { kind: 'frames'; frames: Frame[] };
+import {MAX_CHAT_IMAGES,type ChatImage} from './ChatAttachment';
+import type {ChatMedia} from './native';
 
-async function encode(blob: Blob) {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const chunks: string[] = [];
-  for (let start = 0; start < bytes.length; start += 8192) {
-    chunks.push(String.fromCharCode(...bytes.subarray(start, start + 8192)));
-  }
-  return btoa(chunks.join(''));
-}
+const maxBytes = 128 * 1024 * 1024;
 
 function mediaEvent(video: HTMLVideoElement, name: string, start: () => void) {
   return new Promise<void>((resolve, reject) => {
@@ -22,7 +11,7 @@ function mediaEvent(video: HTMLVideoElement, name: string, start: () => void) {
       video.removeEventListener('error', failure);
     }
     function success() { cleanup(); resolve(); }
-    function failure() { cleanup(); reject('VIDEO_WEBVIEW_DECODE'); }
+    function failure() { cleanup(); reject(new Error('视频无法在本机解码，请尝试 H.264 编码的 MP4。')); }
     const timeout = window.setTimeout(failure, 8000);
     video.addEventListener(name, success, { once: true });
     video.addEventListener('error', failure, { once: true });
@@ -30,8 +19,23 @@ function mediaEvent(video: HTMLVideoElement, name: string, start: () => void) {
   });
 }
 
-async function withVideo<T>(file: File, use: (video: HTMLVideoElement) => Promise<T>) {
-  if (file.size === 0 || file.size > readLimit) throw 'VIDEO_FILE_LIMIT';
+function frameJpeg(canvas: HTMLCanvasElement, quality: number) {
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob(
+    blob => blob?.type === 'image/jpeg' ? resolve(blob) : reject(new Error('无法提取视频画面。')),
+    'image/jpeg', quality));
+}
+
+async function encode(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunks: string[] = [];
+  for (let start = 0; start < bytes.length; start += 8192) {
+    chunks.push(String.fromCharCode(...bytes.subarray(start, start + 8192)));
+  }
+  return btoa(chunks.join(''));
+}
+
+export async function extractVideoFrames(file: File): Promise<{media:ChatMedia; images:ChatImage[]}> {
+  if (!file.size || file.size > maxBytes) throw new Error('请选择 128 MiB 以内的视频。');
   const url = URL.createObjectURL(file);
   const video = document.createElement('video');
   video.muted = true;
@@ -39,60 +43,31 @@ async function withVideo<T>(file: File, use: (video: HTMLVideoElement) => Promis
   video.preload = 'metadata';
   try {
     await mediaEvent(video, 'loadedmetadata', () => { video.src = url; });
-    const length = Math.floor(video.duration * 1000);
-    if (!Number.isFinite(length) || length < 100 || length > 300_000 || !video.videoWidth || !video.videoHeight) {
-      throw 'VIDEO_FILE_DURATION';
+    const duration = Math.floor(video.duration * 1000);
+    if (!Number.isFinite(duration) || duration < 100 || duration > 300_000 || !video.videoWidth || !video.videoHeight) {
+      throw new Error('请选择 0.1 秒至 5 分钟的视频。');
     }
-    return await use(video);
+    const scale = Math.min(1, 896 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.floor(video.videoHeight * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('无法读取视频画面。');
+    const times = Array.from({length:MAX_CHAT_IMAGES}, (_, index) =>
+      Math.floor((index + .5) * duration / MAX_CHAT_IMAGES));
+    const images: ChatImage[] = [];
+    for (const time of times) {
+      await mediaEvent(video, 'seeked', () => { video.currentTime = time / 1000; });
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      let blob = await frameJpeg(canvas, .79);
+      if (blob.size > 240 * 1024) blob = await frameJpeg(canvas, .48);
+      if (blob.size > 240 * 1024) throw new Error('抽帧画面过大，请选择清晰度较低的视频后重试。');
+      images.push({name:`视频画面 ${(time / 1000).toFixed(2)} 秒`,jpeg:await encode(blob)});
+    }
+    return {media:{kind:'video',duration_ms:duration,times_ms:times},images};
   } finally {
     video.removeAttribute('src');
     video.load();
     URL.revokeObjectURL(url);
   }
-}
-
-export function canSendClip(file: File) {
-  return file.size <= clipLimit && /\.mp4$/i.test(file.name);
-}
-
-export function videoDuration(file: File) {
-  return withVideo(file, async video => Math.floor(video.duration * 1000));
-}
-
-export function sampleTimes(plan: Plan) {
-  const span = plan.end_ms - plan.start_ms;
-  const count = Math.min(12, Math.max(4, Math.ceil(span / 2000)));
-  return Array.from({ length: count }, (_, index) => plan.start_ms + Math.floor(span * (index + .5) / count));
-}
-
-function jpeg(canvas: HTMLCanvasElement, quality: number) {
-  return new Promise<Blob>((resolve, reject) => canvas.toBlob(
-    blob => blob?.type === 'image/jpeg' ? resolve(blob) : reject('VIDEO_WEBVIEW_DECODE'), 'image/jpeg', quality));
-}
-
-export async function prepareVideo(file: File, mode: VideoMode, plan: Plan): Promise<VideoInput> {
-  if (mode === 'clip') {
-    if (!canSendClip(file)) throw 'VIDEO_FILE_LIMIT';
-    return { kind: 'clip', mp4: await encode(file) };
-  }
-  return withVideo(file, async video => {
-    const scale = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.floor(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.floor(video.videoHeight * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw 'VIDEO_WEBVIEW_DECODE';
-    const frames: Frame[] = [];
-    for (const at of sampleTimes(plan)) {
-      if (video.readyState < 2 || Math.abs(video.currentTime - at / 1000) > .0005) {
-        await mediaEvent(video, 'seeked', () => { video.currentTime = at / 1000; });
-      }
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      let blob = await jpeg(canvas, .74);
-      if (blob.size > 180 * 1024) blob = await jpeg(canvas, .45);
-      if (blob.size > 180 * 1024) throw 'VIDEO_FILE_LIMIT';
-      frames.push({ at_ms: Math.round(video.currentTime * 1000), jpeg: await encode(blob) });
-    }
-    return { kind: 'frames', frames };
-  });
 }

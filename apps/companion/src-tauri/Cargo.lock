@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "companion-app"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "companion-chat",
@@ -610,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "companion-chat"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "companion-core",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "companion-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "companion-secrets"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "thiserror 2.0.21",
  "uuid",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "companion-sync"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "companion-core",
  "companion-secrets",
@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "companion-update"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "reqwest 0.12.28",
  "semver",
@@ -689,7 +689,7 @@ dependencies = [
 
 [[package]]
 name = "companion-video"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "companion-core",
@@ -4400,7 +4400,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-companion-keystore"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "companion-secrets",
  "companion-sync",
@@ -4412,7 +4412,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-companion-voice"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "tauri",
  "tauri-plugin",

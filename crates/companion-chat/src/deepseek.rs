@@ -52,6 +52,21 @@ pub fn request_body(
         json!({"model":settings.model,"messages":messages,"stream":true,"stream_options":{"include_usage":true},"thinking":{"type":"disabled"},"temperature":settings.temperature,"max_tokens":settings.max_tokens}),
     )
 }
+fn visual_body(
+    settings: &ChatSettings,
+    messages: &[PromptMessage],
+    mut parts: Vec<Value>,
+) -> Result<Value, ChatFailure> {
+    let current = messages
+        .last()
+        .filter(|message| message.role == "user")
+        .ok_or_else(|| ChatFailure::new("CHAT_IMAGE_INVALID"))?;
+    parts.insert(0, json!({"type":"text","text":current.content}));
+    let mut body = request_body(settings, messages)?;
+    body["messages"][messages.len() - 1]["content"] = json!(parts);
+    Ok(body)
+}
+
 impl DeepSeekClient {
     pub fn official() -> Result<Self, ChatFailure> {
         let client = Client::builder()
@@ -95,6 +110,20 @@ impl DeepSeekClient {
             progress,
         )
         .await
+    }
+
+    pub(crate) async fn stream_visual(
+        &self,
+        key: &Secret,
+        settings: &ChatSettings,
+        messages: &[PromptMessage],
+        parts: Vec<Value>,
+        cancel: &CancellationToken,
+        progress: impl FnMut(&str) -> bool + Send,
+    ) -> StreamResult {
+        let body = visual_body(settings, messages, parts);
+        self.stream_request(key, settings, body, cancel, progress)
+            .await
     }
 
     pub async fn stream_json(

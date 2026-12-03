@@ -1,3 +1,4 @@
+pub mod comfy;
 pub mod deepseek;
 pub mod runtime;
 pub mod service;
@@ -5,6 +6,7 @@ pub mod sse;
 #[cfg(test)]
 mod tests;
 pub mod video_cloud;
+mod vision;
 pub mod voice_cloud;
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +26,7 @@ impl ChatFailure {
     pub fn new(code: &str) -> Self {
         let (message, retryable) = match code {
             "CHAT_IMAGE_INVALID" => ("图片无法保存，请重新选择常用格式的图片。", false),
+            "VIDEO_FRAMES_INVALID" => ("视频画面或时间戳无法读取，请重新选择视频。", false),
             "CHAT_IMAGE_LIMIT" => ("本机聊天图片数量达到上限。这条消息尚未发送。", false),
             "IMAGE_PERSONA_CHANGED" => ("识别期间已切换人格，草稿和图片已保留。", false),
             "QWEN_KEY_REQUIRED" => ("先在视频中心配置千问 API Key，才能识别聊天图片。", false),
@@ -37,6 +40,22 @@ impl ChatFailure {
             ),
             "QWEN_EVIDENCE_INVALID" => ("千问未返回可用的图片观测结果。", true),
             "VIDEO_BUSY" => ("千问正在处理另一个请求，请稍后重试。", true),
+            "IMAGE_PROMPT_INVALID" => ("请输入 1000 字以内的绘图描述。", false),
+            "IMAGE_GENERATOR_SETTINGS" => (
+                "请在设置的 API 配置中填写本机或局域网 ComfyUI 地址和已安装的 SDXL 模型。",
+                false,
+            ),
+            "IMAGE_GENERATOR_OFFLINE" => (
+                "无法连接配置的 ComfyUI，请确认服务在本机或局域网已经启动。",
+                true,
+            ),
+            "IMAGE_GENERATOR_TIMEOUT" => (
+                "等待 ComfyUI 超时。请先在 ComfyUI 查看队列和已生成的图片。",
+                false,
+            ),
+            "IMAGE_GENERATOR_RESPONSE" | "IMAGE_GENERATOR_FAILED" => {
+                ("ComfyUI 未返回可用图片，请检查模型和任务历史。", true)
+            }
             "KEY_NOT_CONFIGURED" => ("请先在设置中配置本机 DeepSeek API Key。", false),
             "KEY_FORMAT_INVALID" => ("密钥格式不正确，请检查是否含空格或换行。", false),
             "SECURE_STORAGE_UNSUPPORTED" => {

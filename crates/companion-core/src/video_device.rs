@@ -6,12 +6,14 @@ use serde_json::Value;
 /// do not enter LAN replication. The existing schema and tables are reused.
 pub enum VideoDeviceSlot<'a> {
     Provider,
+    ImageGeneration,
     Analysis(&'a str),
 }
 
 fn key(store: &Store, slot: VideoDeviceSlot<'_>) -> Result<String> {
     match slot {
         VideoDeviceSlot::Provider => Ok("qwen_vision".to_owned()),
+        VideoDeviceSlot::ImageGeneration => Ok("comfyui_image_generation".to_owned()),
         VideoDeviceSlot::Analysis(persona) => {
             store.persona(persona)?;
             Ok(format!("cloud_video:{persona}"))

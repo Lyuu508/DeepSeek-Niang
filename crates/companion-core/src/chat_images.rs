@@ -13,6 +13,39 @@ pub struct ChatImage {
     pub jpeg: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisualTurn {
+    Images,
+    Video {
+        duration_ms: u32,
+        times_ms: Vec<u32>,
+    },
+}
+
+impl VisualTurn {
+    pub fn validate(&self, images: &[ChatImage]) -> Result<()> {
+        if !(1..=MAX_IMAGES).contains(&images.len()) {
+            return Err(Error::Invalid("CHAT_IMAGE_INVALID"));
+        }
+        if let Self::Video {
+            duration_ms,
+            times_ms,
+        } = self
+            && (!(100..=300_000).contains(duration_ms)
+                || times_ms.len() != images.len()
+                || times_ms.iter().any(|time| time >= duration_ms)
+                || !times_ms.windows(2).all(|pair| pair[0] < pair[1]))
+        {
+            return Err(Error::Invalid("VIDEO_FRAMES_INVALID"));
+        }
+        for image in images {
+            image.validate()?;
+        }
+        Ok(())
+    }
+}
+
 impl ChatImage {
     pub(crate) fn validate(&self) -> Result<()> {
         self.jpeg_bytes().map(|_| ())
@@ -79,6 +112,20 @@ pub(crate) fn attach(
     Ok(())
 }
 
+pub(crate) fn attach_media(
+    db: &Connection,
+    profile: &str,
+    device: &str,
+    message: &str,
+    media: &VisualTurn,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO application_settings(profile_id,key,device_id,scope,value_json) VALUES(?1,?2,?3,'device',?4)",
+        params![profile, format!("chat_media:{message}"), device, serde_json::to_string(media)?],
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub fn local_chat_images(&self, conversation: &str) -> Result<Vec<String>> {
         let persona = self.permanent_persona(conversation)?;
@@ -109,6 +156,32 @@ impl Store {
         ).optional()?;
         data.map(|value| serde_json::from_str(&value).map_err(Error::from))
             .transpose()
+    }
+
+    pub fn authorized_chat_media(
+        &self,
+        conversation: &str,
+        id: &str,
+    ) -> Result<Option<(VisualTurn, Vec<ChatImage>)>> {
+        let data: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value_json FROM application_settings
+             WHERE profile_id=?1 AND device_id=?2 AND scope='device' AND key='chat_media:'||?3",
+                params![self.profile_id, self.device_id, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(data) = data else {
+            return Ok(None);
+        };
+        let images = self.local_chat_gallery(conversation, id)?;
+        if images.is_empty() {
+            return Ok(None);
+        }
+        let media: VisualTurn = serde_json::from_str(&data)?;
+        media.validate(&images)?;
+        Ok(Some((media, images)))
     }
 
     pub fn local_chat_gallery(&self, conversation: &str, id: &str) -> Result<Vec<ChatImage>> {

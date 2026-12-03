@@ -13,14 +13,32 @@ async function exerciseRework(pageFor, shot, button, output) {
   await page.evaluate(() => {
     const previous = window.__TAURI_INTERNALS__.invoke;
     const calls = [];
-    let record;
+    let jpeg;
+    let resultId;
     let entries = [];
     window.reworkCalls = calls;
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
       if (command === 'start_chat') {
-        calls.push([command, args.imageConsent, args.images?.map(image => atob(image.jpeg).slice(0, 3))]);
+        calls.push({command, approved:args.imageConsent, media:args.media, generate:args.generateImage,
+          pictures:args.images?.map(image => atob(image.jpeg).slice(0, 3))});
+        if (args.images?.[0]) jpeg = args.images[0].jpeg;
+        if (args.generateImage) {
+          resultId = crypto.randomUUID();
+          const userId = crypto.randomUUID();
+          const {request_id,conversation_id,text} = args.input;
+          const request = {request_id,conversation_id,assistant_id:resultId,user_message_id:userId,is_new:true};
+          const shared = {selected:true,revision:1,created_at_ms:Date.now()};
+          const user = {...shared,id:userId,role:'user',state:'complete',content:text};
+          const message = {...shared,id:resultId,user_message_id:userId,role:'assistant',state:'sending',content:''};
+          args.onEvent.onmessage({type:'started',request,user,message});
+          args.onEvent.onmessage({type:'finished',request_id,conversation_id,
+            message:{...message,revision:2,state:'complete',content:'已生成图片',finish_reason:'image'}});
+          return request;
+        }
         throw 'SYNTHETIC_FIXTURE_STOPS_CHAT';
       }
+      if (command === 'chat_image_ids') return resultId ? [resultId] : [];
+      if (command === 'chat_gallery' && args.id === resultId) return [{name:'ComfyUI 生成图片',jpeg}];
       if (command === 'sticker_catalog') {
         if (args.action.kind === 'import') {
           entries = args.action.entries.map((item, id) => ({...item, id: String(id)}));
@@ -28,21 +46,6 @@ async function exerciseRework(pageFor, shot, button, output) {
         }
         return { entries, automatic: false };
       }
-      if (command === 'cloud_video_plan') {
-        calls.push([command, args.authorized]);
-        record = { id: 'synthetic-video', question: args.question, duration_ms: args.durationMs,
-          plan: {start_ms: 0, end_ms: args.durationMs, focus: '抽样画面'}, evidence: null, answer: null };
-        return record;
-      }
-      if (command === 'cloud_video_recognize') {
-        calls.push([command, args.input.kind, args.input.frames?.length ?? args.input.mp4.length, args.authorized]);
-        return {...record, evidence: { observations: [], limitations: '测试夹具' }};
-      }
-      if (command === 'cloud_video_answer') {
-        calls.push([command, args.authorized]);
-        return {...record, answer: '合成结果'};
-      }
-      if (command === 'cloud_video_save_chat') {calls.push([command]); return null;}
       return previous(command, args);
     };
   });
@@ -64,14 +67,15 @@ async function exerciseRework(pageFor, shot, button, output) {
   assert.equal(await gallery.locator('img').count(),2);
   await gallery.getByRole('button',{name:'移除图片 fixture.png',exact:true}).first().click();
   assert.equal(await gallery.locator('img').count(),1);
-  const photoConsent = page.getByRole('checkbox',{name:/用千问识别图片/});
+  const photoConsent = page.getByRole('checkbox',{name:/让 DeepSeek 看图/});
   assert(!(await photoConsent.isChecked()));
   await photoConsent.check();
   await shot(page,'desktop-chat-image-preview');
   await button(page,'发送消息').click();
-  await page.waitForFunction(()=>window.reworkCalls.some(call=>call[0]==='start_chat'));
-  const imageCall = await page.evaluate(()=>window.reworkCalls.find(call=>call[0]==='start_chat'));
-  assert.deepEqual(imageCall, ['start_chat', true, ['\xff\xd8\xff']]);
+  await page.waitForFunction(()=>window.reworkCalls.some(call=>call.command==='start_chat'));
+  const imageCall = await page.evaluate(()=>window.reworkCalls.find(call=>call.command==='start_chat'));
+  assert.equal(imageCall.approved,true);
+  assert.deepEqual(imageCall.pictures,['\xff\xd8\xff']);
   await page.getByRole('alert').filter({hasText:'操作未能完成'}).waitFor();
   await gallery.getByRole('button',{name:'移除图片 fixture.png',exact:true}).click();
 
@@ -101,27 +105,38 @@ async function exerciseRework(pageFor, shot, button, output) {
   const clipChooser = page.waitForEvent('filechooser');
   await button(page,'添加视频').click();
   await (await clipChooser).setFiles(clip);
-  const clipConsent = page.getByRole('checkbox',{name:/接收 MP4 原片/});
-  await clipConsent.check();
-  await button(page,'改用抽样帧').click();
-  assert(!(await page.getByRole('checkbox',{name:/识别抽样画面/}).isChecked()));
-  await button(page,'改用 MP4 原片').click();
-  assert(!(await clipConsent.isChecked()));
+  const videoPermission = () => page.getByRole('checkbox',{name:/允许发送本机抽取的 4 张视频画面/});
+  await videoPermission().check();
   await button(page,'移除视频').click();
   const videoChooser = page.waitForEvent('filechooser');
   await button(page,'添加视频').click();
   await (await videoChooser).setFiles(video);
-  const consent = page.getByRole('checkbox',{name:/我有权发送此视频/});
+  const consent = videoPermission();
   await consent.waitFor();
+  assert(!(await consent.isChecked()));
   await input.fill('画面是什么颜色？');
   assert(await button(page,'发送消息').isDisabled());
   await consent.check();
   await shot(page,'desktop-chat-video-ready');
   await button(page,'发送消息').click();
-  await page.waitForFunction(()=>window.reworkCalls.some(call=>call[0]==='cloud_video_save_chat'));
-  assert.deepEqual(await page.evaluate(()=>window.reworkCalls.filter(call=>call[0].startsWith('cloud_video'))),[
-    ['cloud_video_plan',true],['cloud_video_recognize','frames',4,true],['cloud_video_answer',true],['cloud_video_save_chat'],
-  ]);
+  await page.waitForFunction(()=>window.reworkCalls.some(call=>call.media?.kind==='video'));
+  const videoCall = await page.evaluate(()=>window.reworkCalls.find(call=>call.media?.kind==='video'));
+  assert.equal(videoCall.approved,true);
+  assert.equal(videoCall.pictures.length,4);
+  assert(videoCall.pictures.every(prefix=>prefix==='\xff\xd8\xff'));
+  assert.equal(videoCall.media.times_ms.length,4);
+  assert(videoCall.media.times_ms.every((time,index,list)=>time>0&&time<videoCall.media.duration_ms&&(index===0||list[index-1]<time)));
+  await page.getByRole('alert').filter({hasText:'操作未能完成'}).waitFor();
+  await button(page,'移除视频').click();
+  await input.fill('画一张海边的星空');
+  await button(page,'生成图片').click();
+  await page.waitForFunction(()=>window.reworkCalls.some(call=>call.generate===true));
+  const generated = page.locator('.message.assistant').filter({hasText:'已生成图片'});
+  const rendering = generated.getByRole('img',{name:'ComfyUI 生成图片'});
+  await rendering.waitFor();
+  assert(await rendering.evaluate(async image=>{await image.decode();return image.naturalWidth>0;}));
+  assert.equal(await generated.getByRole('button',{name:'重新生成',exact:true}).count(),0);
+  await shot(page,'desktop-chat-generated-image');
   assert.equal(await page.locator('.app').getAttribute('data-page'),'chat');
   assert.deepEqual(errors,[]);
   await page.close();
@@ -138,7 +153,7 @@ async function exerciseRework(pageFor, shot, button, output) {
   const narrow = (await pageFor('android',[295,663])).page;
   await button(narrow,'手机设置').click();
   const nav=narrow.getByRole('navigation',{name:'设置分类'});
-  for (const [label,id] of [['API 配置','api'],['聊天与人设','character'],['外观','appearance']]) {
+  for (const [label,id] of [['API 配置','api'],['记忆','memory'],['同步','sync'],['外观','appearance']]) {
     const tab=button(nav,label);
     assert((await tab.boundingBox()).height>=44);
     await tab.click();
@@ -150,7 +165,7 @@ async function exerciseRework(pageFor, shot, button, output) {
   await shot(narrow,'phone-settings-295');
   await narrow.close();
   return ['chat drag and paste, image consent and removal','dsh-meme manifest import and local selection',
-    'changing MP4 mode resets consent; real WebM decode and synthetic video IPC',
+    'changing videos resets consent; Chromium WebM decode posts four timestamped JPEG frames; explicit drawing IPC',
     'compact API access and circular send control','295px settings navigation and touch targets'];
 }
 

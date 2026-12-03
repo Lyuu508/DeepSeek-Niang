@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "companion-chat"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "companion-core",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "companion-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "companion-node"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "companion-core",
  "serde_json",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "companion-secrets"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "thiserror",
  "uuid",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "companion-sync"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "companion-core",
  "companion-secrets",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "companion-update"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "reqwest",
  "semver",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "companion-video"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "companion-core",

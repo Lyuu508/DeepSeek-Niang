@@ -4,7 +4,7 @@ import {failure,native} from './native';
 import {lifeDuration,lifeTime} from './RhythmCard';
 
 const labels:Record<string,string>={virtual_activity:'虚拟活动',virtual:'虚拟作息',inferred:'离线推算',tool:'实际工具记录',chat:'聊天',diary:'日记',share:'主动分享',memory:'记忆'};
-const actionLabels:Record<string,string>={chat:'查看来源聊天',diary:'查看这篇日记',tool:'打开视频中心',share:'查看主动消息',memory:'查看相关记忆'};
+const actionLabels:Record<string,string>={chat:'查看来源聊天',diary:'查看这篇日记',share:'查看主动消息',memory:'查看相关记忆'};
 
 export function LifeTimeline({life,personaId,onError,onSource}:{life:LifeSnapshot;personaId:string;onError:(e:ChatFailure|null)=>void;onSource?:(entry:LifeTimelineEvent)=>void}){
  const today=life.rhythm?.time.local_date??(life.diary&&new Date(life.diary.day*86400000).toISOString().slice(0,10));

@@ -1,27 +1,27 @@
 import {listen} from '@tauri-apps/api/event';
 import {invoke} from '@tauri-apps/api/core';
-import {CloudVideoPanel,runVideoQuestion,videoErrorText,type VideoQuestion} from './CloudVideoPanel';
-import {canSendClip,videoDuration,type VideoMode} from './video-media';
+import {extractVideoFrames} from './video-media';
 import {PetSettingsCard} from './desktop-pet/PetSettingsCard';
 import {notifyShare} from './notifications';
 import {Component,StrictMode,type ReactNode,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import type {Bootstrap,ChatEvent,ChatFailure,ChatMessage,ChatSettings,Diagnostics,CompanionSnapshot,LifeTimelineEvent} from '@deepseek/contracts';
+import type {Bootstrap,ChatEvent,ChatFailure,ChatMessage,Diagnostics,CompanionSnapshot,LifeTimelineEvent} from '@deepseek/contracts';
 import {failure,native,nativeAvailable,rememberDeviceClock,runtimeMode} from './native';
 import {previewSettings} from './defaults';
 import './design-tokens.css';
 import './style.css';
 import './interface.css';
-import './button-motion.css';
 import './ocean.css';
 import './release-ui.css';
+import './button-motion.css';
 import { Art, Icon, PageHeader, WhaleMark, type IconName } from './OceanDesign';
 import { AboutPage, AppearanceSettings, MessageText, useAppearance, type AppearanceControl } from './OceanPages';
 import {installButtonMotion} from './button-motion';
 import {FontSettings,useFontScale,type FontScale} from './appearance';
 import {ChatComposer} from './ChatComposer';
+import {ImageGeneratorSettings} from './ImageGeneratorSettings';
+import {PreviousVideoResults} from './VideoPanel';
 import {ChatImagePreview,type ChatImage} from './ChatAttachment';
-import {DialogueFields} from './DialogueFields';
 import {PluginManager} from './plugins/PluginManager';
 import {useReminders} from './plugins/useReminders';
 import {Avatar} from './Avatar';
@@ -33,7 +33,7 @@ import {CompanionPanel} from './CompanionPanel';
 import {CompanionRail} from './CompanionRail';
 import {MemoryPanel} from './MemoryPanel';
 import {brandingReady} from './branding';
-import {VoiceSettings} from './voice/VoiceControls';
+import {VoiceControls,VoiceSettings} from './voice/VoiceControls';
 import {CloudVoiceSettings} from './voice/CloudVoiceSettings';
 import {useVoice,type VoiceController} from './voice/useVoice';
 import {messageParts, USER_FRAGMENT_SEPARATOR} from './chat-rhythm';
@@ -47,74 +47,63 @@ function merge(rows:ChatMessage[],incoming:ChatMessage):ChatMessage[]{
  return old?rows.map(m=>m.id===incoming.id?incoming:m):[...rows,incoming];
 }
 function time(value:number|null){return value===null?'早期记录':new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(value);}
-type AppPage = 'chat' | 'settings' | 'storage' | 'personas' | 'sync' | 'companion' | 'video' | 'plugins' | 'about';
+type AppPage = 'chat' | 'settings' | 'personas' | 'companion' | 'plugins' | 'about';
 const navigation: { page: AppPage; label: string; icon: IconName }[] = [
  {page:'chat',label:'聊天',icon:'chat'}, {page:'personas',label:'人格管理',icon:'persona'},
- {page:'companion',label:'关系与日常',icon:'bond'}, {page:'sync',label:'局域网同步',icon:'sync'},
- {page:'video',label:'视频中心',icon:'video'}, {page:'plugins',label:'插件管理',icon:'plugin'},
- {page:'storage',label:'本地数据',icon:'memory'}, {page:'settings',label:'设置',icon:'settings'},
+ {page:'companion',label:'关系与日常',icon:'bond'},
+ {page:'plugins',label:'插件管理',icon:'plugin'}, {page:'settings',label:'设置',icon:'settings'},
  {page:'about',label:'关于',icon:'about'},
 ];
 
-type SettingsSection = 'appearance' | 'api' | 'character' | 'voice' | 'pet' | 'memory' | 'sync';
+type SettingsSection = 'appearance' | 'api' | 'voice' | 'pet' | 'memory' | 'sync';
 
-function SettingsPanel({boot,onRefresh,onError,voice,font,appearance,initialSection='appearance',compact=false}:{compact?:boolean;initialSection?:SettingsSection;appearance:AppearanceControl;boot:Bootstrap|null;voice:VoiceController;font:FontScale;onRefresh:()=>Promise<void>;onError:(e:ChatFailure|null)=>void}){
- const [settings,setSettings]=useState<ChatSettings>({...boot?.settings??previewSettings});
- const [selectedSection,setSelectedSection]=useState<SettingsSection>(initialSection);
+function SettingsPanel({boot,onRefresh,onError,voice,font,appearance,section,onSection,mobile,onSource,initialDiary}:{
+ section:SettingsSection;onSection:(value:SettingsSection)=>void;mobile:boolean;appearance:AppearanceControl;
+ boot:Bootstrap|null;voice:VoiceController;font:FontScale;onRefresh:()=>Promise<void>;onError:(e:ChatFailure|null)=>void;
+ onSource:(id:string)=>void;initialDiary?:LifeTimelineEvent;
+}){
  const [key,setKey]=useState('');const [busy,setBusy]=useState(false);const [notice,setNotice]=useState('');
- const items: [SettingsSection,string,IconName][] = [['appearance','外观','sun'],['api','API 配置','key'],['character','聊天与人设','persona']];
- if (voice.enabled) items.push(['voice','语音','voice']);
+ const items: [SettingsSection,string,IconName][] = [['appearance','外观','sun'],['api','API 配置','key']];
+ items.push(['voice','语音','voice']);
  if (boot?.platform === 'windows') items.push(['pet','桌宠','pet']);
  items.push(['memory','记忆','book'],['sync','同步','sync']);
- const current = items.some(([id])=>id===selectedSection)?selectedSection:'appearance';
- const hidden = (section:SettingsSection)=>!compact && current!==section;
+ const current = items.some(([id])=>id===section)?section:'appearance';
+ const hidden = (section:SettingsSection)=>current!==section;
  async function perform(work:()=>Promise<string>){setBusy(true);setNotice('');onError(null);try{setNotice(await work());await onRefresh();}catch(e){onError(failure(e));}finally{setBusy(false);setKey('');}}
- const change=<K extends keyof ChatSettings>(name:K,value:ChatSettings[K])=>setSettings(s=>({...s,[name]:value}));
- return <div className={`settings-content ${compact?'rail-settings':'settings-page'}`}>
-  <PageHeader title="设置" icon="settings" art={compact?undefined:'wave'} scene={compact?undefined:'scene-settings'}
-   description="管理本机外观、聊天与设备偏好。"/>
+ return <div className="settings-content settings-page">
+  <PageHeader title="设置" icon="settings" art="wave" scene="scene-settings"
+   description="管理外观、语音、记忆与设备连接。"/>
   <div className="settings-workbench">
-  {!compact && <nav className="settings-index" aria-label="设置分类">
+  <nav className="settings-index" aria-label="设置分类">
    {items.map(([id,label,icon]) =>
     <button type="button" key={id} aria-current={current===id?'location':undefined} aria-controls={`setting-${id}`}
-     onClick={()=>{setSelectedSection(id);setNotice('');}}><Icon name={icon}/><span>{label}</span></button>)}
-  </nav>}
+     onClick={()=>{onSection(id);setNotice('');}}><Icon name={icon}/><span>{label}</span></button>)}
+  </nav>
   <div className="settings-workbench-body">
   <div id="setting-appearance" data-setting="appearance" hidden={hidden('appearance')}><AppearanceSettings control={appearance}/><FontSettings font={font}/></div>
   {boot?.platform==='windows'&&<div id="setting-pet" data-setting="pet" hidden={hidden('pet')}><PetSettingsCard/></div>}
-  {voice.enabled&&<div id="setting-voice" data-setting="voice" hidden={hidden('voice')}><VoiceSettings voice={voice} platform={boot?.platform??''}/>{runtimeMode==='native'&&boot?.active_persona_id&&
-    <CloudVoiceSettings persona={boot.active_persona_id} voice={voice}/>}</div>}
+  <div id="setting-voice" data-setting="voice" hidden={hidden('voice')}>
+   {current==='voice'&&boot?.active_persona_id&&<CloudVoiceSettings persona={boot.active_persona_id} voice={voice}/>}
+   {voice.enabled&&<details className="settings-card"><summary>本机语音输入与播放</summary><VoiceSettings voice={voice} platform={boot?.platform??''}/></details>}
+   {current==='voice'&&voice.enabled&&<VoiceControls voice={voice}/>}
+  </div>
   {notice&&<div className="notice" role="status">{notice}</div>}
   <section className="settings-card" id="setting-api" data-setting="api" hidden={hidden('api')}><div className="card-heading"><span className="card-icon"><Icon name="key"/></span><div><h2>DeepSeek API</h2><p>直接连接官方服务。</p></div><span className={`badge ${boot?.key_status.configured?'success':''}`}>{boot?.key_status.configured?'已配置密钥':'未配置密钥'}</span></div>
    <div className="storage-status"><span>本机存储</span><strong>{boot?.key_status.backend??'原生安全存储未连接'}</strong></div>
    {boot?.key_status.error&&<p className="inline-error">{boot.key_status.error.message}</p>}
    <form onSubmit={e=>{e.preventDefault();void perform(async()=>{await native.setKey(key.trim());return runtimeMode==='mock'?'模拟测试：已更新配置标记，未保存真实凭据。':'密钥已保存并通过系统存储读取核对。';});}}>
     <label htmlFor="api-key">API Key</label><div className="key-row"><input id="api-key" type="password" value={key} onChange={e=>setKey(e.target.value)} disabled={!nativeAvailable||busy} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={runtimeMode==='mock'?'只输入 fixture- 开头的测试文本，勿填真实密钥':'输入或替换本机 DeepSeek API Key'}/><button className="primary" disabled={!nativeAvailable||busy||!key.trim()}>保存密钥</button></div>
-    <p className="field-help">本设备的所有人格共用这份密钥；不会写入聊天数据库或普通同步日志。电脑出码、手机主动扫码时，可通过加密连接交接 DeepSeek、千问和语音设置。已有冲突配置由本机保留。保存后输入框会清空。</p>
+    <p className="field-help">本设备的所有人格共用这份密钥；不会写入聊天数据库或普通同步日志。电脑出码、手机主动扫码时，可通过加密连接交接 DeepSeek 和豆包语音配置。已有冲突配置由本机保留。保存后输入框会清空。</p>
    </form>
    <div className="button-row"><button disabled={!nativeAvailable||busy||!boot?.key_status.configured} onClick={()=>void perform(async()=>{await native.deleteKey();return '本机密钥已删除。';})}>删除密钥</button><button disabled={!nativeAvailable||busy} onClick={()=>void perform(async()=>{const backend=await native.selfTestVault();return runtimeMode==='mock'?'模拟测试完成；未验证 Windows 或 Android 安全存储。':`${backend} 写入、读取、删除自测通过。`;})}>验证安全存储</button><small>替换或删除密钥会先停止正在生成的回复。</small></div>
   </section>
-  <form id="setting-character" data-setting="character" hidden={hidden('character')} onSubmit={e=>{e.preventDefault();void perform(async()=>{if(!boot)throw new Error();await native.saveSettings(boot.active_persona_id,settings);return '聊天与人设设置已保存，新消息将使用这些设置。';});}}>
-   <section className="settings-card"><div className="card-heading"><span className="card-icon"><Icon name="persona"/></span><div><h2>她的聊天风格</h2><p>保留稳定的基础性格，称呼和表达由你调整。</p></div></div>
-    <div className="two-fields"><div><label htmlFor="character-name">角色名称</label><input id="character-name" value={settings.character_name} maxLength={32} disabled={!nativeAvailable||busy} onChange={e=>change('character_name',e.target.value)}/></div><div><label htmlFor="user-title">如何称呼你</label><input id="user-title" value={settings.user_title} maxLength={32} disabled={!nativeAvailable||busy} onChange={e=>change('user_title',e.target.value)}/></div></div>
-    <label htmlFor="personality">人物性格</label><textarea id="personality" className="personality" value={settings.personality} maxLength={3000} disabled={!nativeAvailable||busy} onChange={e=>change('personality',e.target.value)}/>
-    <p className="field-help">关系阶段与未过期情绪参与聊天上下文。可在「关系与日常」查看来源和设置。</p>
-    <DialogueFields value={settings.dialogue} disabled={!nativeAvailable||busy} onChange={value=>change('dialogue',value)}/>
-   </section>
-    <section className="settings-card"><div className="card-heading"><span className="card-icon"><Icon name="pulse"/></span><div><h2>生成偏好</h2><p>新消息使用保存后的配置。</p></div></div>
-    <div className="two-fields"><div><label htmlFor="model">模型</label><select id="model" value={settings.model} disabled={!nativeAvailable||busy} onChange={e=>change('model',e.target.value)}><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></div><div><label htmlFor="max-tokens">单次最大输出 Token</label><input id="max-tokens" type="number" min={256} max={8192} step={256} disabled={!nativeAvailable||busy} value={settings.max_tokens} onChange={e=>change('max_tokens',Number(e.target.value))}/></div><div><label htmlFor="temperature">表达温度 · {settings.temperature.toFixed(1)}</label><input id="temperature" type="range" min={0} max={2} step={.1} disabled={!nativeAvailable||busy} value={settings.temperature} onChange={e=>change('temperature',Number(e.target.value))}/></div><div><label htmlFor="timeout">请求超时（秒）</label><input id="timeout" type="number" min={15} max={300} disabled={!nativeAvailable||busy} value={settings.timeout_seconds} onChange={e=>change('timeout_seconds',Number(e.target.value))}/></div></div>
-    <label className="check-row"><input type="checkbox" checked={settings.include_history} disabled={!nativeAvailable||busy} onChange={e=>change('include_history',e.target.checked)}/><span>发送当前人格的近期上下文</span></label>
-    <button type="button" className="quiet-button" onClick={()=>change('history_turns',6)}>节省 Token：近期 6 轮 + 按需找回旧聊</button><label htmlFor="history-turns">最多保留轮数</label><input id="history-turns" type="number" min={1} max={40} value={settings.history_turns} disabled={!nativeAvailable||busy||!settings.include_history} onChange={e=>change('history_turns',Number(e.target.value))}/>
-    <p className="field-help">发送范围为人设、本次输入与当前人格的近期聊天；不会上传整个数据库或其他人格；旧聊天与长期记忆按话题共用固定检索预算，可在陪伴设置关闭。</p>
-    <button className="primary" disabled={!nativeAvailable||busy}>保存聊天设置</button>
-   </section>
-  </form>
-  {!compact && <div id="setting-memory" data-setting="memory" hidden={current!=='memory'}>
-   {current==='memory' && <MemoryPanel personaId={boot?.active_persona_id??''} onError={onError} onRefresh={onRefresh}/>}
-  </div>}
-  {!compact && <div id="setting-sync" data-setting="sync" hidden={current!=='sync'}>
-   {current==='sync' && <SyncPanel mobile={boot?.platform==='android'} onPaired={onRefresh}/>}
-  </div>}
+  {current==='api'&&<ImageGeneratorSettings/>}
+  <div id="setting-memory" data-setting="memory" hidden={hidden('memory')}>
+   {current==='memory'&&<StoragePanel personaId={boot?.active_persona_id??''} onError={onError} onRefresh={onRefresh} onSource={onSource} initialDiary={initialDiary}/>}
+  </div>
+  <div id="setting-sync" data-setting="sync" hidden={hidden('sync')}>
+   {current==='sync'&&<SyncPanel mobile={mobile} onPaired={onRefresh}/>}
+  </div>
   </div>
   </div>
  </div>;
@@ -135,7 +124,8 @@ function StoragePanel({personaId,onError,onRefresh,onSource,initialDiary}:{perso
    setBackupState('failed');
   }
  }
- return <div className="settings-content"><PageHeader title="记忆与本地数据" icon="memory" art="thinking" scene="scene-settings" description="每个人格的记忆独立保存，配对后使用同一身份同步。"/><MemoryPanel personaId={personaId} onError={onError} onRefresh={onRefresh} onSource={onSource} initialDiary={initialDiary}/>
+ return <div className="settings-memory-content"><MemoryPanel personaId={personaId} onError={onError} onRefresh={onRefresh} onSource={onSource} initialDiary={initialDiary}/>
+  {runtimeMode==='native'&&personaId&&<PreviousVideoResults key={personaId} personaId={personaId}/>}
   <section className="settings-card">
    <div className="card-heading"><h2>数据库诊断</h2><button disabled={!nativeAvailable} onClick={()=>void refresh()}>刷新</button></div>
    {diag?<dl><dt>SQLite / 迁移版本</dt><dd>{diag.sqlite_version} / {diag.schema_version}</dd><dt>完整性</dt><dd>{diag.integrity}</dd><dt>整个本地档案：消息 / 记忆 / 事件</dt><dd>{diag.message_count} / {diag.memory_count} / {diag.event_count}</dd></dl>:<p>请通过原生客户端读取本地数据库。</p>}
@@ -150,6 +140,7 @@ function App(){
  const [companion,setCompanion]=useState<CompanionSnapshot|null>(null);
  const [page,setPage]=useState<AppPage>('chat');
  const [settingsSection,setSettingsSection]=useState<SettingsSection>('appearance');
+ const [editingPersona,setEditingPersona]=useState<string>();
  const readingShares=useRef(new Set<string>());
  const notifyingShares=useRef(new Set<string>());
  useEffect(()=>{
@@ -182,9 +173,8 @@ function App(){
  const burst=useRef<{conversation:string;parts:string[];first:number;timer:number}|null>(null);
  const [drafts,setDrafts]=useState<Record<string,string>>({});
  const [images,setImages]=useState<Record<string,ChatImage[]>>({});
- const [videoDraft,setVideoDraft]=useState<{persona:string;file:File;question:string;mode:VideoMode}|undefined>();
+ const [videoDraft,setVideoDraft]=useState<{persona:string;file:File}|undefined>();
  const [videoStatus,setVideoStatus]=useState('');
- const videoResume=useRef<{persona:string;file:File;record:VideoQuestion}|null>(null);
  const [localImages,setLocalImages]=useState<Record<string,string[]>>({});
  const [copied,setCopied]=useState('');
  const [collected,setCollected]=useState('');
@@ -297,7 +287,7 @@ function App(){
      }).catch(()=>{});
     }
     const context=latestVoice.current;
-    if(!fromPet&&runtimeMode==='native'&&requestIsActive(event.request_id)&&event.message.state==='complete'
+    if(!fromPet&&event.message.finish_reason!=='image'&&runtimeMode==='native'&&requestIsActive(event.request_id)&&event.message.state==='complete'
       &&context.persona&&context.page==='chat'&&context.conversation===event.conversation_id){
      void invoke<boolean>('cloud_voice_auto',{persona:context.persona}).then(enabled=>{
       const current=latestVoice.current;
@@ -324,51 +314,45 @@ function App(){
  async function switchPersona(id:string,toSettings=false){
   if(switchLock.current)return;switchLock.current=true;setSwitching(true);setError(null);
   voice.stop();
-  try{await native.selectPersona(id);await refresh();if(toSettings)setSettingsSection('character');setPage(toSettings?'settings':'chat');setDrawer(false);}catch(e){setError(failure(e));}finally{switchLock.current=false;setSwitching(false);}
+  try{await native.selectPersona(id);await refresh();setEditingPersona(toSettings?id:undefined);setPage(toSettings?'personas':'chat');setDrawer(false);}catch(e){setError(failure(e));}finally{switchLock.current=false;setSwitching(false);}
  }
- async function sendVideo(file:File,personaId:string,draft:string,mode:VideoMode){
-  const question=draft.trim()||'请概述视频画面，并给出重要时间点。';
-  if(question.length>1000){setError({code:'VIDEO_QUESTION_INVALID',message:'视频问题最多 1000 个字符，原草稿已保留。',retryable:false});return;}
-  const request=crypto.randomUUID();const selected=conversation;
-  setError(null);nearBottom.current=true;
-  updateActive({request,conversation:selected,started:false});
+ async function sendVideo(file:File,draft:string){
+  const question=draft.trim()||'请根据抽取的画面概述这段视频，并注明关键时间点。';
+  if(question.length>1000){setError({code:'VIDEO_QUESTION_LIMIT',message:'视频提问最多支持 1000 字。',retryable:false});return;}
+  const request=crypto.randomUUID(), selected=conversation;
+  setError(null);nearBottom.current=true;updateActive({request,conversation:selected,started:false});
   try{
-   setVideoStatus('读取视频');
-   const duration=await videoDuration(file);
-   const resume=videoResume.current;
-   let previous:VideoQuestion|null=null;
-   if(resume?.persona===personaId&&resume.file===file&&resume.record.question===question){
-    const saved=await invoke<VideoQuestion|null>('cloud_video_status',{persona:personaId});
-    if(saved?.id===resume.record.id)previous=saved;
-   }
-   const result=await runVideoQuestion({persona:personaId,file,question,duration,mode,authorized:true},
-    previous,record=>{videoResume.current={persona:personaId,file,record};},setVideoStatus);
-   setVideoStatus('将问答保存到聊天');
-   await invoke('cloud_video_save_chat',{persona:personaId,id:result.id});
+   setVideoStatus('正在本机提取视频画面');
+   const {media,images:frames}=await extractVideoFrames(file);
+   if(currentThread.current!==selected||!requestIsActive(request))return;
+   await rememberDeviceClock().catch(()=>{});
+   if(currentThread.current!==selected||!requestIsActive(request))return;
+   const text='【视频提问 · 抽取画面】\n'+question;
+   const result=await native.startChat({request_id:request,conversation_id:selected,text,regenerate_user_id:null},onEvent,frames,true,media);
    setVideoDraft(old=>old?.file===file?undefined:old);
    setDrafts(old=>({...old,[selected]:old[selected]===draft?'':old[selected]}));
-   videoResume.current=null;
-   const rows=await native.messages(selected);
-   setAllMessages(old=>({...old,[selected]:rows}));
-   await refresh();
+   setLocalImages(old=>({...old,[selected]:[...new Set([...(old[selected]??[]),result.user_message_id])]}));
   }catch(error){
-   setError({code:typeof error==='string'?error:'VIDEO_FAILED',message:videoErrorText(error),retryable:true});
+   setError(error instanceof Error
+    ?{code:'VIDEO_WEBVIEW_DECODE',message:error.message,retryable:true}:failure(error));
+   if(requestIsActive(request))updateActive(null);
   }finally{
    setVideoStatus('');
-   if(requestIsActive(request))updateActive(null);
+   if(currentThread.current!==selected&&requestIsActive(request)&&!activeRef.current?.started)updateActive(null);
   }
  }
- async function send(regenerateUserId?:string,imageConsent=false,videoConsent=false,queuedText?:string){
+ async function send(regenerateUserId?:string,imageConsent=false,videoConsent=false,queuedText?:string,generateImage=false){
   if(!conversation||activeRef.current||!boot?.key_status.configured||switching)return;
   const pictures=regenerateUserId||queuedText?undefined:images[conversation];
   const draft=queuedText??drafts[conversation]??'';
-  if(!queuedText && !regenerateUserId && videoDraft && videoDraft.persona===boot?.active_persona_id){
-   if(videoConsent && !pictures?.length)await sendVideo(videoDraft.file,videoDraft.persona,draft,videoDraft.mode);
+  if(!generateImage && !queuedText && !regenerateUserId && videoDraft && videoDraft.persona===boot?.active_persona_id){
+   if(videoConsent && !pictures?.length)await sendVideo(videoDraft.file,draft);
    return;
   }
   const text=draft.trim()?draft:pictures?.length?(imageConsent?'请描述我发的图片。':'［发送了本机图片附件，请等我描述画面。］'):'';
   if(!regenerateUserId&&!text.trim())return;
-  if (!queuedText && !regenerateUserId && !pictures?.length && text.length<=500 && !text.includes(USER_FRAGMENT_SEPARATOR)) {
+  if(generateImage&&(pictures?.length||videoDraft?.persona===boot?.active_persona_id))return;
+  if (!generateImage && !queuedText && !regenerateUserId && !pictures?.length && text.length<=500 && !text.includes(USER_FRAGMENT_SEPARATOR)) {
    const now=performance.now();
    const previous=burst.current;
    if(previous?.conversation===conversation)window.clearTimeout(previous.timer);
@@ -390,7 +374,7 @@ function App(){
   if(!regenerateUserId&&!queuedText)setDrafts(old=>({...old,[selected]:''}));
   try{
    await rememberDeviceClock().catch(()=>{});
-   const result=await native.startChat({request_id:request,conversation_id:selected,text:regenerateUserId?null:text,regenerate_user_id:regenerateUserId??null},onEvent,pictures,imageConsent);
+   const result=await native.startChat({request_id:request,conversation_id:selected,text:regenerateUserId?null:text,regenerate_user_id:regenerateUserId??null},onEvent,pictures,imageConsent,undefined,generateImage);
    if(pictures?.length){
     setImages(old=>({...old,[selected]:old[selected]===pictures?[]:old[selected]}));
     setLocalImages(old=>({...old,[selected]:[...new Set([...(old[selected]??[]),result.user_message_id])]}));
@@ -402,15 +386,14 @@ function App(){
  const lastUser=[...rows].reverse().find(m=>m.role==='user');const variants=rows.filter(m=>m.role==='assistant'&&!m.selected).length;
  const mobile=boot?.platform==='android'||(!boot&&/Android/i.test(navigator.userAgent))||(runtimeMode!=='native'&&matchMedia('(pointer:coarse)').matches);
  const connected=nativeAvailable&&!!boot;const canSend=connected&&!!conversation&&boot.key_status.configured&&!active&&!loading&&!switching;
- const title=page==='chat'?persona?.name??'DeepSeek娘':page==='sync'&&mobile?'设备连接':navigation.find(item=>item.page===page)?.label;
+ const title=page==='chat'?persona?.name??'DeepSeek娘':navigation.find(item=>item.page===page)?.label;
  const currentCompanion=companion?.persona_id===boot?.active_persona_id?companion:null;
- const navigate=(destination:AppPage)=>{setTimelineDiary(undefined);if(destination==='settings')setSettingsSection('appearance');setPage(destination);setDrawer(false);};
- const openSettings=(section:SettingsSection)=>{setSettingsSection(section);setPage('settings');setDrawer(false);};
+ const navigate=(destination:AppPage)=>{setTimelineDiary(undefined);setEditingPersona(undefined);if(destination==='settings')setSettingsSection('appearance');setPage(destination);setDrawer(false);};
+ const openSettings=(section:SettingsSection)=>{setTimelineDiary(undefined);setSettingsSection(section);setPage('settings');setDrawer(false);};
  const openSource=(id:string)=>{nearBottom.current=false;setSourceMessage(id);navigate('chat');};
  const openLifeSource=(entry:LifeTimelineEvent)=>{
   if(entry.source_kind==='chat'||entry.source_kind==='share'){openSource(entry.source_id);return;}
-  if(entry.source_kind==='tool'){navigate('video');return;}
-  navigate('storage');
+  openSettings('memory');
   if(entry.source_kind==='diary')setTimelineDiary(entry);
  };
  useLayoutEffect(()=>{
@@ -435,7 +418,7 @@ function App(){
    </button>
    <div className="header-title"><strong>{title}</strong></div>
    <div className="header-actions">
-    {runtimeMode==='native'&&boot?.platform==='windows'&&<button className="desktop-pet-entry" onClick={()=>navigate('settings')}><Icon name="pet"/>桌宠</button>}
+    {runtimeMode==='native'&&boot?.platform==='windows'&&<button className="desktop-pet-entry" onClick={()=>openSettings('pet')}><Icon name="pet"/>桌宠</button>}
     <span className={`connection-badge ${boot?.key_status.configured?'ready':''}`}><i/>{boot?.key_status.configured?'密钥已配置':'待配置密钥'}</span>
     <button className="icon-button" aria-label="切换深浅色" onClick={()=>appearance.update({mode:dark?'light':'dark'})}><Icon name={dark?'sun':'moon'}/></button>
    </div>
@@ -468,10 +451,7 @@ function App(){
    {!brandingReady&&<div className="branding-pending">已指定海滩角色图；原始 PNG 文件待导入，暂不使用替代人物图标。</div>}
    {error&&<div className="error-banner" role="alert"><span>{error.message}<small>{error.code}</small></span><button aria-label="关闭错误提示" onClick={()=>setError(null)}>×</button></div>}
    {reminders.reminder&&<div className="notice plugin-reminder" role="status"><span>提醒 · {reminders.reminder.label}</span><button onClick={()=>void reminders.dismiss(reminders.reminder!.id).catch(e=>setError(failure(e)))}>知道了</button></div>}
-   {page==='about'?<div className="page-scroll"><AboutPage version={boot?.version}/></div>:page==='plugins'?<div className="page-scroll"><PluginManager key={persona?.id} persona={persona?.id??''} name={persona?.name??''}/></div>:page==='video'?<div className="page-scroll"><CloudVideoPanel key={boot?.active_persona_id} personaId={boot?.active_persona_id??''} deepseekConfigured={!!boot?.key_status.configured} memories={currentCompanion?.memories??[]} previousWindows={boot?.platform==='windows'}
-        initialVideo={videoDraft?.persona===boot?.active_persona_id?videoDraft:undefined}
-        onSaved={()=>{setVideoDraft(undefined);navigate('chat');void refresh();}}
-        onMemories={()=>navigate('storage')}/></div>:page==='companion'?<div className="page-scroll"><CompanionPanel key={boot?.active_persona_id} data={currentCompanion} persona={persona} onRefresh={refresh} onError={setError} onMemories={()=>navigate('storage')} onLifeSource={openLifeSource}/></div>:page==='sync'?<div className="page-scroll"><SyncPanel mobile={mobile} onPaired={refresh}/></div>:page==='settings'?<div className="page-scroll"><SettingsPanel key={boot?.active_persona_id??'loading'} boot={boot} voice={voice} font={font} appearance={appearance} initialSection={settingsSection} onRefresh={refresh} onError={setError}/></div>:page==='storage'?<div className="page-scroll"><StoragePanel key={boot?.active_persona_id??'loading'} personaId={boot?.active_persona_id??''} onError={setError} onRefresh={refresh} onSource={openSource} initialDiary={timelineDiary}/></div>:page==='personas'?<div className="page-scroll"><PersonaManager boot={boot} onSwitch={switchPersona} onRefresh={refresh} onError={setError} onSettings={()=>openSettings('character')} onErased={threads=>{
+   {page==='about'?<div className="page-scroll"><AboutPage version={boot?.version}/></div>:page==='plugins'?<div className="page-scroll"><PluginManager key={persona?.id} persona={persona?.id??''} name={persona?.name??''}/></div>:page==='companion'?<div className="page-scroll"><CompanionPanel key={boot?.active_persona_id} data={currentCompanion} persona={persona} onRefresh={refresh} onError={setError} onMemories={()=>openSettings('memory')} onLifeSource={openLifeSource}/></div>:page==='settings'?<div className="page-scroll"><SettingsPanel key={boot?.active_persona_id??'loading'} boot={boot} voice={voice} font={font} appearance={appearance} section={settingsSection} onSection={setSettingsSection} mobile={mobile} onRefresh={refresh} onError={setError} onSource={openSource} initialDiary={timelineDiary}/></div>:page==='personas'?<div className="page-scroll"><PersonaManager boot={boot} onSwitch={switchPersona} onRefresh={refresh} onError={setError} editing={editingPersona} onEditCurrent={()=>setEditingPersona(boot?.active_persona_id)} onCloseEditor={()=>setEditingPersona(undefined)} onErased={threads=>{
       setAllMessages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setImages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
@@ -495,13 +475,15 @@ function App(){
          <div className={`bubble ${message.state==='failed'?'failed':''}`}>
           {part?<MessageText text={part}/>:message.state==='sending'||message.state==='generating'?<span className="typing" aria-label="正在等待回复"><i/><i/><i/></span>:message.state==='failed'?'本次未收到回复。':'生成已中断，尚未收到正文。'}
           {finalPart&&message.state==='generating'&&<span className="stream-caret"/>}
-          {user&&finalPart&&localImages[conversation]?.includes(message.id)&&<ChatImagePreview conversation={conversation} id={message.id}/>}
+          {finalPart&&localImages[conversation]?.includes(message.id)&&<ChatImagePreview conversation={conversation} id={message.id}
+           openInitially={message.finish_reason==='image'&&message.user_message_id===lastUser?.id}
+           onImageLoad={message.finish_reason==='image'?()=>{if(nearBottom.current)bottom.current?.scrollIntoView({block:'end'});}:undefined}/>}
          </div>
          <div className="message-foot">
           {finalPart&&(message.state==='sending'?'发送中 · 等待模型':message.state==='generating'?'正在生成':message.state==='interrupted'?(message.error_code==='APP_RESTARTED'?'应用退出时中断':'已停止 / 中断'):message.state==='failed'?'生成失败':'已保存本地')}
           {finalPart&&message.finish_reason==='length'&&<span> · 达到输出 Token 上限</span>}
           {voice.enabled&&!user&&terminal(message)&&!!part.trim()&&<button type="button" disabled={!voice.prefs||switching||['starting','recording','transcribing'].includes(voice.phase)} onClick={()=>void voice.play(part)} title="朗读"><Icon name="speaker"/>朗读</button>}
-          {finalPart&&!user&&message.selected&&message.user_message_id===lastUser?.id&&terminal(message)&&<button disabled={!!active||!boot?.key_status.configured} onClick={()=>void send(message.user_message_id!)}><Icon name="sync"/> {message.state==='failed'?'重试':'重新生成'}</button>}
+          {finalPart&&!user&&message.selected&&message.user_message_id===lastUser?.id&&terminal(message)&&message.finish_reason!=='image'&&<button disabled={!!active||!boot?.key_status.configured} onClick={()=>void send(message.user_message_id!)}><Icon name="sync"/> {message.state==='failed'?'重试':'重新生成'}</button>}
           {part&&terminal(message)&&<button type="button" aria-label="复制消息" title="复制消息" onClick={()=>void copyMessage(id,part)}><Icon name="copy"/>{copied===id?'已复制':'复制'}</button>}
           {finalPart&&user&&nativeAvailable&&terminal(message)&&<button type="button" disabled={collected===message.id} onClick={()=>void collectSharedMemory(message.id)}>{collected===message.id?'已收录':'收录共同回忆'}</button>}
          </div>
@@ -513,17 +495,16 @@ function App(){
      {variants>0&&<button className="variant-toggle" onClick={()=>setShowHistory(!showHistory)}>{showHistory?'收起历史回复':`查看历史回复（${variants}）`}</button>}<div ref={bottom}/>
     </div>
     <ChatComposer key={conversation} field={input} draft={drafts[conversation]??''} name={persona?.name} personaId={persona?.id} images={images[conversation]??[]}
-     videoFile={videoDraft?.persona===boot?.active_persona_id?videoDraft?.file:undefined} videoMode={videoDraft?.mode} videoStatus={videoStatus}
-     onRemoveVideo={()=>{setVideoDraft(undefined);videoResume.current=null;}}
+     videoFile={videoDraft?.persona===boot?.active_persona_id?videoDraft?.file:undefined} videoStatus={videoStatus}
+     onRemoveVideo={()=>setVideoDraft(undefined)}
      onImages={images=>setImages(old=>({...old,[conversation]:images}))}
-     onVideo={file=>{if(boot?.active_persona_id&&!videoStatus)setVideoDraft({persona:boot.active_persona_id,file,question:(drafts[conversation]??'').slice(0,1000),mode:canSendClip(file)?'clip':'frames'});}}
-     onVideoMode={mode=>{videoResume.current=null;setVideoDraft(previous=>previous?{...previous,mode}:undefined);}}
+     onVideo={file=>{if(boot?.active_persona_id&&!videoStatus)setVideoDraft({persona:boot.active_persona_id,file});}}
      connected={connected} disabled={!connected||!conversation||loading||switching||!!videoStatus} configured={!!boot?.key_status.configured}
      canSend={canSend} mobile={mobile} voice={voice} recording={!switching}
      generation={active?{started:active.started,elsewhere:active.conversation!==conversation}:undefined}
      onEdit={text=>setDrafts(old=>({...old,[conversation]:text}))} onSend={(imageConsent,videoConsent)=>void send(undefined,imageConsent,videoConsent)}
-     onStop={()=>void stopCurrent()} onConfigure={()=>openSettings('api')} onSettings={()=>openSettings('voice')}/>
-   </section>{!mobile&&<CompanionRail key={boot?.active_persona_id} boot={boot} data={currentCompanion} onRefresh={refresh} onError={setError} onMemories={()=>navigate('storage')} onLifeSource={openLifeSource} settingsContent={<SettingsPanel compact boot={boot} voice={voice} font={font} appearance={appearance} onRefresh={refresh} onError={setError}/>}/>}</div>}
+     onGenerateImage={()=>void send(undefined,false,false,undefined,true)} onStop={()=>void stopCurrent()} onConfigure={()=>openSettings('api')} onSettings={()=>openSettings('voice')}/>
+   </section>{!mobile&&<CompanionRail boot={boot} data={currentCompanion}/>}</div>}
   </main>
   </div>
   <MobileNav page={page} onSelect={destination=>{if(destination==='more'){setDrawer(v=>!v);return;}navigate(destination);}}/>

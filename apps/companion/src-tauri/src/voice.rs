@@ -114,6 +114,7 @@ pub async fn voice_speak(
     persona_id: String,
     session: String,
     text: String,
+    local_only: Option<bool>,
 ) -> Reply<Take> {
     valid_session(&session)?;
     let text = text.trim();
@@ -131,9 +132,10 @@ pub async fn voice_speak(
         let (speed, pitch) = prefs.expression(&mood.kind, mood.intensity_milli);
         (prefs, speed, pitch)
     };
-    if let Some(take) = remote
-        .synthesize(&state, &window, &persona_id, text, speed)
-        .await?
+    if !local_only.unwrap_or(false)
+        && let Some(take) = remote
+            .synthesize(&state, &window, &persona_id, text, speed)
+            .await?
     {
         return Ok(take);
     }

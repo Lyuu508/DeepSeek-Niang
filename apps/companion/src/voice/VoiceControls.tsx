@@ -89,7 +89,7 @@ export function VoiceSettings({ voice, platform }: { voice: VoiceController; pla
     {!loading && !choices.length && !error && <p className="field-help">请先在系统中安装离线语音包。</p>}
     <div className="voice-actions">
       <button type="button" disabled={!saved || !choices.length || voice.phase !== 'idle'}
-        onClick={() => void voice.play('你好，今天想一起聊些什么？')}>试听朗读</button>
+        onClick={() => void voice.play('你好，今天想一起聊些什么？', true)}>试听离线朗读</button>
       <button type="button" disabled={!saved || voice.phase !== 'idle'}
         onClick={() => void voice.play()}>试听原创元音唱段</button>
       {platform === 'windows' && <button type="button" disabled={busy || voice.phase !== 'idle'}
@@ -101,6 +101,5 @@ export function VoiceSettings({ voice, platform }: { voice: VoiceController; pla
       : <p className="field-help">录音用 Android 12 及以上设备提供的离线普通话识别。</p>}
     {notice && <p role="status">{notice}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
-    <VoiceControls voice={voice}/>
   </section>;
 }

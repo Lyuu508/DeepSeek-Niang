@@ -30,15 +30,15 @@ export function CompanionPanel({data,persona,onRefresh,onError,onMemories,onLife
   {runtimeMode==='mock'&&<p className="notice">以下是 UI 夹具，未验证真实情绪、SQLite、调度或模型回复。</p>}
   {notice&&<p className="notice" role="status">{notice}</p>}
   {data.worker?.error_code&&<p className="notice inline-error" role="status">有一部分记忆或日常处理尚待重试，原聊天已保留。请稍后刷新检查。</p>}
+  <div className="companion-status-grid">
+   <section className="settings-card"><h2>此刻的心情</h2><MoodDisplay data={data} persona={persona}/><p>{mood.source}</p><p className="field-help">强度 {(mood.intensity_milli/10).toFixed(0)}%{mood.expires_at_ms?' · '+dateTime(mood.expires_at_ms)+' 前逐渐平复':''}。情绪是持久的应用状态，不是随机标签。</p></section>
+   <RhythmCard life={life} scene={timedScene}/>
+  </div>
   <section className="settings-card bond-card"><div className="card-heading"><div><h2>我们的关系</h2><p>{bond.applied_events} 次有效变化 · {bond.distinct_days} 个有记录的相处日</p></div><span className="relation-stage">{bond.stage}</span></div>
    <BondDimensions bond={bond}/>
    <p className="field-help">同类事件有冷却、重复递减与每日上限。关系会影响实际聊天语气，但不会替代稳定性格或要求你持续在线。</p>
    <details><summary>关系变化历史</summary>{bond.history.length?<ol className="evidence-list">{bond.history.map(event=><li key={event.id}><strong>{event.explanation}</strong><time>{dateTime(event.occurred_at_ms)}</time><p>{event.decision}{event.applied?' · '+event.delta.map((value,index)=>value?bondDimensions[index][1]+' '+(value>0?'+':'')+(value/1000).toFixed(2):'').filter(Boolean).join('，'):''}</p><small>来源消息：{event.source_message_id}</small></li>)}</ol>:<p>还没有重要关系变化。日常聊天可以保持零变化。</p>}</details>
   </section>
-  <div className="companion-status-grid">
-   <section className="settings-card"><h2>此刻的心情</h2><MoodDisplay data={data} persona={persona}/><p>{mood.source}</p><p className="field-help">强度 {(mood.intensity_milli/10).toFixed(0)}%{mood.expires_at_ms?' · '+dateTime(mood.expires_at_ms)+' 前逐渐平复':''}。情绪是持久的应用状态，不是随机标签。</p></section>
-   <RhythmCard life={life} scene={timedScene}/>
-  </div>
   <section className="settings-card"><div className="card-heading"><h2>今天的小记</h2><button onClick={onMemories}>查看分层记忆 →</button></div>{life.today_events.length?<ol className="evidence-list">{life.today_events.map(event=><li key={event.id}><time>{dateTime(event.occurred_at_ms)}</time><p>{event.description}</p></li>)}</ol>:<p>今天还没有生活事件；不会填入未发生的经历。</p>}</section>
   <section className="settings-card"><h2>主动分享记录</h2><p className="field-help">执行节点可根据保存的虚拟活动和已授权的记忆分享。开启模型分享后，DeepSeek 也可在合适的时候主动提起允许引用的记忆。免打扰、额度和每日上限继续生效。</p>{life.proactive_messages.length?<div className="proactive-list">{life.proactive_messages.map(message=><article key={message.id}><span className="badge">{message.state==='delivered'?'已加入聊天':message.state==='dismissed'?'已取消':'等待合适时段'}</span><p>{message.content.split("\n[气泡]\n").join(" ")}</p>{message.source_diary_id&&<small>来源 · 已授权日记</small>}{message.source_memory_id&&<small>来源 · 已授权记忆{message.intent==='follow_up'?' · 关心后续':message.intent==='reminder'?' · 约定提醒':' · 自主回忆'}</small>}<small>{dateTime(message.delivered_at_ms??message.created_at_ms)}</small></article>)}</div>:<p>尚无主动消息。</p>}</section>
   <section className="settings-card"><h2>今天的实际 Token</h2><div className="usage-table-wrap"><table className="usage-table"><thead><tr><th>用途</th><th>请求</th><th>输入 / 输出</th><th>用量未知</th></tr></thead><tbody>{(['chat','memory','life'] as const).map(kind=><tr key={kind}><td>{({chat:'聊天',memory:'记忆',life:'生活'})[kind]}</td><td>{usage.by_purpose[kind].requests}</td><td>{usage.by_purpose[kind].prompt_tokens+' / '+usage.by_purpose[kind].completion_tokens}</td><td>{usage.by_purpose[kind].unknown_requests}</td></tr>)}</tbody></table></div><p className="field-help">只累计提供商实际返回的用量。本地计时和精力计算不使用 Token。开启模型决策、记忆驱动的分享或自主日记后，模型请求计入生活用量。</p></section>

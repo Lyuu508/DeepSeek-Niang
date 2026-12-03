@@ -6,6 +6,7 @@ import { native, nativeAvailable, failure, runtimeMode } from './native';
 import { Avatar } from './Avatar';
 import { Confirmation } from './Confirmation';
 import { previewSettings } from './defaults';
+import { PersonaChatSettings } from './PersonaChatSettings';
 
 type Entry = { persona_id: string; decision_id: string };
 interface Recycled {
@@ -26,10 +27,10 @@ const syncText = {
   received: '已从对端同步',
 };
 
-export function PersonaManager({ boot, onSwitch, onRefresh, onError, onSettings, onErased }: {
+export function PersonaManager({ boot, onSwitch, onRefresh, onError, editing, onEditCurrent, onCloseEditor, onErased }: {
   boot: Bootstrap | null; onSwitch: (id: string, toSettings?: boolean) => Promise<void>;
   onRefresh: () => Promise<void>; onError: (e: ChatFailure | null) => void;
-  onSettings: () => void; onErased: (conversations: string[]) => void;
+  editing?: string; onEditCurrent: () => void; onCloseEditor: () => void; onErased: (conversations: string[]) => void;
 }) {
   const [name, setName] = useState('');
   const [personality, setPersonality] = useState(previewSettings.personality);
@@ -89,6 +90,13 @@ export function PersonaManager({ boot, onSwitch, onRefresh, onError, onSettings,
     }
   }
 
+  if (boot && editing === boot.active_persona_id && !trashOpen) {
+    return <div className="settings-content persona-manager">
+      <PageHeader title={boot.settings.character_name} icon="persona" art="happy" scene="scene-chat"/>
+      <PersonaChatSettings key={editing} boot={boot} onRefresh={onRefresh} onError={onError} onClose={onCloseEditor}/>
+    </div>;
+  }
+
   return <div className="settings-content persona-manager">
     <PageHeader title={trashOpen ? '人格回收站' : '人格管理'} icon={trashOpen?'trash':'persona'}
       scene={trashOpen?'scene-settings':'scene-chat'} art={trashOpen?'sad':'happy'}
@@ -123,7 +131,7 @@ export function PersonaManager({ boot, onSwitch, onRefresh, onError, onSettings,
         </div>
         <div className="button-row persona-actions">
           <button className="quiet-button" disabled={busy} onClick={() => void onSwitch(p.id)}><Icon name="chat"/>{boot.active_persona_id === p.id ? '进入聊天' : '切换人格'}</button>
-          {boot.active_persona_id === p.id && <button className="quiet-button" onClick={onSettings}><Icon name="settings"/>编辑人物设定</button>}
+          {boot.active_persona_id === p.id && <button className="quiet-button" onClick={onEditCurrent}><Icon name="settings"/>编辑人物设定</button>}
         </div>
         <details className="persona-menu"><summary>操作</summary>
           <button onClick={() => setDetail(p)}><Icon name="about"/>查看人格信息</button>

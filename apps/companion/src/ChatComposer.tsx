@@ -5,7 +5,6 @@ import type { VoiceController } from './voice/useVoice';
 import { attachmentSource, MAX_CHAT_IMAGES, readChatImage, readTextAttachment, type ChatImage } from './ChatAttachment';
 import { runtimeMode } from './native';
 import { StickerPicker } from './StickerPicker';
-import { canSendClip, type VideoMode } from './video-media';
 
 interface Props {
   field: RefObject<HTMLTextAreaElement | null>;
@@ -22,14 +21,13 @@ interface Props {
   generation?: { started: boolean; elsewhere: boolean };
   images: ChatImage[];
   videoFile?: File;
-  videoMode?: VideoMode;
   videoStatus: string;
   onImages: (images: ChatImage[]) => void;
   onVideo: (file: File) => void;
-  onVideoMode: (mode: VideoMode) => void;
   onRemoveVideo: () => void;
   onEdit: (text: string) => void;
   onSend: (imageConsent: boolean, videoConsent: boolean) => void;
+  onGenerateImage: () => void;
   onStop: () => void;
   onConfigure: () => void;
   onSettings: () => void;
@@ -43,9 +41,9 @@ export function ChatComposer(props: Props) {
   const [attachmentError, setAttachmentError] = useState('');
   const [reading, setReading] = useState(false);
   const [imageConsent, setImageConsent] = useState(false);
-  const [videoPermission, setVideoPermission] = useState<{ file: File; mode?: VideoMode; persona?: string } | null>(null);
+  const [videoPermission, setVideoPermission] = useState<{ file: File; persona?: string } | null>(null);
   const videoConsent = videoPermission !== null && videoPermission.file === props.videoFile &&
-    videoPermission.mode === props.videoMode && videoPermission.persona === props.personaId;
+    videoPermission.persona === props.personaId;
   const file = useRef<HTMLInputElement>(null);
   const image = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLInputElement>(null);
@@ -131,7 +129,7 @@ export function ChatComposer(props: Props) {
         </div>)}
         <label className="composer-vision"><input type="checkbox" checked={imageConsent} disabled={props.disabled || reading}
           onChange={event=>setImageConsent(event.currentTarget.checked)}/>
-          <span>用千问识别图片<small>{imageConsent?'图片和本次问题会发给千问，DeepSeek 根据识别结果回答。':'关闭时仅保存本机，不上传图片。'}</small></span>
+          <span>让 DeepSeek 看图<small>{imageConsent?'本次图片会随消息发给 DeepSeek Flash。':'关闭时图片保存在本机。'}</small></span>
         </label>
       </div>}
       {props.videoFile && <div className="composer-video">
@@ -141,16 +139,9 @@ export function ChatComposer(props: Props) {
         </div>
         <label className="composer-vision"><input type="checkbox" checked={videoConsent} disabled={!!props.videoStatus}
           onChange={event => setVideoPermission(event.currentTarget.checked && props.videoFile ?
-            { file: props.videoFile, mode: props.videoMode, persona: props.personaId } : null)}/>
-          <span>我有权发送此视频，允许千问{props.videoMode==='clip'?'接收 MP4 原片（可能含音轨）并识别画面':'识别抽样画面'}，由 DeepSeek 回答。</span>
+            { file: props.videoFile, persona: props.personaId } : null)}/>
+          <span>允许发送本机抽取的 4 张视频画面<small>DeepSeek Flash 根据画面和时间点回答。视频文件和音轨留在本机。</small></span>
         </label>
-        {canSendClip(props.videoFile) && <button className="composer-video-mode" type="button" disabled={!!props.videoStatus}
-          onClick={() => {
-            setVideoPermission(null);
-            props.onVideoMode(props.videoMode === 'clip' ? 'frames' : 'clip');
-          }}>
-          {props.videoMode==='clip'?'改用抽样帧':'改用 MP4 原片'}
-        </button>}
         {props.images.length>0 && <p className="field-help">图片与视频请分别发送。</p>}
         {props.videoStatus && <p role="status"><progress aria-label={props.videoStatus}/> {props.videoStatus}</p>}
       </div>}
@@ -196,6 +187,9 @@ export function ChatComposer(props: Props) {
             onClick={() => image.current?.click()}><Icon name="picture"/></button>}
           {(!mobile || open) && <button type="button" title="视频提问" aria-label="添加视频" disabled={props.disabled || reading || runtimeMode !== 'native'}
             onClick={() => video.current?.click()}><Icon name="video"/></button>}
+          {(!mobile || open) && <button type="button" title="用 DeepSeek 和 ComfyUI 生成图片" aria-label="生成图片"
+            disabled={!props.canSend || !props.draft.trim() || reading || props.disabled || props.images.length>0 || !!props.videoFile || runtimeMode!=='native'}
+            onClick={props.onGenerateImage}><Icon name="star"/></button>}
           {(!mobile || open) && props.personaId && runtimeMode === 'native' &&
             <button type="button" title="本机表情库" aria-label="表情包" aria-expanded={stickers}
               disabled={props.disabled || reading} onClick={() => setStickers(value => !value)}><Icon name="bond"/></button>}

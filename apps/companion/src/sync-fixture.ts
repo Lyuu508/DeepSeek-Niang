@@ -8,7 +8,7 @@ export const syncFixture:SyncAPI={status:async()=>structuredClone(status),comman
  if(action==='cancel')status.pairing_code_active=false;
  if(action==='invite_quick'){
   status.enabled=true;status.pairing_session='fixture-session';status.pairing_code_active=true;
-  return {text:JSON.stringify({session:'fixture-session',credentials:args?.shareCredentials===true}),expires_in_seconds:120,svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" fill="white"/><text x="120" y="112" text-anchor="middle" fill="#273b57" font-size="14">UI 模拟占位</text><text x="120" y="140" text-anchor="middle" fill="#273b57" font-size="12">不能用于真实配对</text></svg>'};
+  return {text:JSON.stringify({session:'fixture-session',credentials:args?.shareCredentials===true}),expires_in_seconds:120,session:'fixture-session',shares_credentials:args?.shareCredentials===true,svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" fill="white"/><text x="120" y="112" text-anchor="middle" fill="#273b57" font-size="14">UI 模拟占位</text><text x="120" y="140" text-anchor="middle" fill="#273b57" font-size="12">不能用于真实配对</text></svg>'};
  }
  return null;
 }};

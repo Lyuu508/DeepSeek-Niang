@@ -9,6 +9,7 @@ export function failure(error:unknown):ChatFailure {
  if(error&&typeof error==='object'&&'code' in error&&'message' in error&&typeof error.message==='string')return error as ChatFailure;
  return {code:'OPERATION_FAILED',message:'操作未能完成，请检查本机运行状态和输入。',retryable:false};
 }
+export type ChatMedia = {kind:"video";duration_ms:number;times_ms:number[]};
 export interface RuntimeAPI {
  createLifePlan(personaId:string,input:LifePlanInput):Promise<string>;
  controlLifeTask(personaId:string,taskId:string,action:string):Promise<void>;
@@ -23,7 +24,7 @@ export interface RuntimeAPI {
  bootstrap():Promise<Bootstrap>;messages(id:string):Promise<ChatMessage[]>;
  createPersona(name:string,personality:string):Promise<Persona>;selectPersona(id:string):Promise<void>;
  saveSettings(personaId:string,settings:ChatSettings):Promise<void>;setKey(key:string):Promise<KeyStatus>;deleteKey():Promise<KeyStatus>;selfTestVault():Promise<string>;
- startChat(input:StartChat,onEvent:(event:ChatEvent)=>void,images?:ChatImage[],imageConsent?:boolean):Promise<PreparedChat>;stop(requestId:string):Promise<boolean>;
+ startChat(input:StartChat,onEvent:(event:ChatEvent)=>void,images?:ChatImage[],imageConsent?:boolean,media?:ChatMedia,generateImage?:boolean):Promise<PreparedChat>;stop(requestId:string):Promise<boolean>;
  diagnostics():Promise<Diagnostics>;memories(personaId:string):Promise<MemoryRecord[]>;saveMemory(personaId:string,text:string):Promise<void>;deleteMemory(personaId:string,id:string):Promise<void>;
 }
 async function call<T>(command:string,args?:Record<string,unknown>):Promise<T>{
@@ -67,10 +68,10 @@ const nativeApi:RuntimeAPI={
  bootstrap:()=>call('bootstrap'),messages:conversationId=>call('list_messages',{conversationId}),
  createPersona:(name,personality)=>call('create_persona',{name,personality}),selectPersona:id=>call('select_persona',{id}),
  saveSettings:(personaId,settings)=>call('save_chat_settings',{personaId,settings}),setKey:key=>call('set_api_key',{key}),deleteKey:()=>call('delete_api_key'),selfTestVault:()=>call('vault_self_test'),
- startChat:async(input,onEvent,images,imageConsent)=>{
+ startChat:async(input,onEvent,images,imageConsent,media,generateImage)=>{
   const channel=new Channel<ChatEvent>();channels.set(input.request_id,channel);
   channel.onmessage=event=>{onEvent(event);if(event.type==='finished'||event.type==='failed')channels.delete(event.request_id);};
-  try{return await call('start_chat',{input,onEvent:channel,images:images??null,imageConsent:imageConsent??false});}catch(error){channels.delete(input.request_id);throw error;}
+  try{return await call('start_chat',{input,onEvent:channel,images:images??null,imageConsent:imageConsent??false,media:media??null,generateImage:generateImage??false});}catch(error){channels.delete(input.request_id);throw error;}
  },stop:requestId=>call('stop_generation',{requestId}),
  diagnostics:()=>call('diagnostics'),memories:personaId=>call('list_memories',{personaId}),saveMemory:(personaId,text)=>call('save_memory',{personaId,text}),deleteMemory:(personaId,id)=>call('delete_memory',{personaId,id}),
 };

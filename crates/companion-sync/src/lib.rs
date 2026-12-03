@@ -2,6 +2,7 @@
 mod credentials;
 pub mod discovery;
 pub mod identity;
+mod invitation;
 pub mod transport;
 use companion_core::{
     pairing::HostAuthority,
@@ -85,6 +86,8 @@ pub struct PairCode {
     pub text: String,
     pub svg: String,
     pub expires_in_seconds: u32,
+    pub session: String,
+    pub shares_credentials: bool,
 }
 struct PairWindow {
     api_key: Option<Secret>,
@@ -508,7 +511,11 @@ impl SyncService {
             quick,
             credentials: share_credentials,
         };
-        let text = serde_json::to_string(&invite).map_err(|_| Error::Invalid)?;
+        let text = if quick {
+            invitation::encode(&invite)?
+        } else {
+            serde_json::to_string(&invite).map_err(|_| Error::Invalid)?
+        };
         let code = qrcode::QrCode::new(text.as_bytes()).map_err(|_| Error::Invalid)?;
         let width = code.width() + 8;
         let mut svg = format!(
@@ -564,6 +571,8 @@ impl SyncService {
             text,
             svg,
             expires_in_seconds: 120,
+            session: invite.session,
+            shares_credentials: share_credentials,
         })
     }
     pub fn cancel_pair(&self) {
@@ -624,11 +633,16 @@ impl SyncService {
     /// Address candidates come only from the locally scanned invitation, never
     /// from a subnet scan. No data is trusted before a pinned TLS handshake.
     pub fn pair_scanned(&self, text: &str) -> Result<()> {
+        self.bind_scanned(text, true)
+    }
+
+    pub fn pair_scanned_and_schedule_sync(&self, text: &str) -> Result<()> {
+        self.bind_scanned(text, false)
+    }
+
+    fn bind_scanned(&self, text: &str, sync_first_batch: bool) -> Result<()> {
         let _round = self.round.lock().map_err(|_| Error::Storage)?;
-        if text.len() > 8192 {
-            return Err(Error::Limit);
-        }
-        let invite: Invitation = serde_json::from_str(text).map_err(|_| Error::Invalid)?;
+        let invite = invitation::decode(text)?;
         invite.identity.validate()?;
         if invite.version != QUICK_VERSION {
             return Err(Error::Version);
@@ -729,7 +743,7 @@ impl SyncService {
                         Ok(())
                     };
                     let paired = peer(&identity, Some(endpoint.clone()));
-                    if let Err(error) = self.exchange(&paired, endpoint) {
+                    if sync_first_batch && let Err(error) = self.exchange(&paired, endpoint) {
                         self.set_progress(
                             &identity.id,
                             "waiting_reconnect",
@@ -739,8 +753,8 @@ impl SyncService {
                         self.wake();
                         return Err(error);
                     }
-                    credential_result?;
                     self.wake();
+                    credential_result?;
                     return Ok(());
                 }
                 Ok(Reply::Waiting) => return Err(Error::Confirmation),

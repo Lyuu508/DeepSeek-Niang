@@ -1,4 +1,4 @@
-import { Icon, PageHeader } from './OceanDesign';
+import { Icon } from './OceanDesign';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {syncAPI,type PairCode} from './sync-native';
 import {syncErrors,syncLabel,quickInvitation,apiConfigurationLabels,type SyncStatus} from './sync-model';
@@ -15,13 +15,13 @@ export function SyncPanel({mobile,onPaired}:{mobile:boolean;onPaired?:()=>Promis
  useEffect(()=>{alive.current=true;void refresh();const timer=setInterval(()=>void refresh(),2000);return()=>{alive.current=false;clearInterval(timer);void syncAPI.command('cancel').catch(()=>{});};},[refresh]);
  const cancelCode=useCallback(()=>{setCode(null);void syncAPI.command('cancel').catch(()=>{});},[]);
  useEffect(()=>{if(!code)return;const end=Date.now()+code.expires_in_seconds*1000;setSeconds(code.expires_in_seconds);const timer=setInterval(()=>{const remaining=Math.max(0,Math.ceil((end-Date.now())/1000));setSeconds(remaining);if(!remaining){cancelCode();setNotice('二维码已过期，请点击“连接手机”重新生成。');}},1000);return()=>clearInterval(timer);},[code,cancelCode]);
- useEffect(()=>{if(code&&status&&status.pairing_session===JSON.parse(code.text).session&&status.pairing_code_active===false){setCode(null);setNotice('二维码已使用或失效，请查看设备连接状态。');}},[code,status?.pairing_code_active,status?.pairing_session]);
+ useEffect(()=>{if(code&&status&&status.pairing_session===code.session&&status.pairing_code_active===false){setCode(null);setNotice('二维码已使用或失效，请查看设备连接状态。');}},[code,status?.pairing_code_active,status?.pairing_session]);
  async function command(action:string,args:Parameters<typeof syncAPI.command>[1]={}){
   setBusy(true);setError('');setNotice('');
   try{
    const result=await syncAPI.command(action,args);if(!alive.current)return;
    if(action==='invite_quick'){if(!result)throw new Error();setCode(result);setShareCredentials(false);}
-   if(action==='pair_scanned'){await onPaired?.();setNotice('电脑人格与聊天已同步，后续自动增量同步。');}
+   if(action==='pair_scanned'){await onPaired?.();setNotice('设备已配对，正在同步人格、聊天和记忆。');}
    if(action==='sync')setNotice('已请求同步，完成进度会显示在设备下方。');
    if(action==='revoke')setRevokeId('');
    await refresh();
@@ -29,8 +29,6 @@ export function SyncPanel({mobile,onPaired}:{mobile:boolean;onPaired?:()=>Promis
  }
  function scanned(value:string){setScanning(false);if(quickInvitation(value))void command('pair_scanned',{text:value});else setError('请扫描电脑“连接手机”弹窗中的二维码。');}
  return <div className="settings-content sync-panel">
-  <PageHeader title={mobile?'连接电脑':'局域网连接'} icon="sync" art="wave" scene="scene-settings"
-   description={mobile?'扫一扫电脑上的二维码，聊天和记忆自动同步。':'电脑和手机接入同一路由器即可配对。'}/>
   {runtimeMode==='mock'&&<p className="notice">本页为 UI 模拟夹具，未验证真实设备发现、配对或同步。</p>}
   {notice&&<p className="notice" role="status">{notice}</p>}
   {error&&<p className="notice inline-error" role="alert">{syncErrors[error]??error}</p>}
@@ -39,10 +37,10 @@ export function SyncPanel({mobile,onPaired}:{mobile:boolean;onPaired?:()=>Promis
    <h2>{mobile?'让手机和电脑连在一起':'手机一扫，接着聊'}</h2>
    <p>{mobile?'连接前请打开电脑端的“连接手机”。':'点击下方按钮，让手机扫描弹出的二维码。'}</p>
    <button className="primary connect-button" disabled={!nativeAvailable||busy} onClick={()=>{setError('');if(mobile)setScanning(true);else void command('invite_quick',{shareCredentials});}}>{busy?'正在连接…':mobile?'扫一扫':'连接手机'}</button>
-   {!mobile&&<label><input type="checkbox" checked={shareCredentials} disabled={busy} onChange={event=>setShareCredentials(event.target.checked)}/>同时传给这台手机已配置的 DeepSeek、千问和云语音</label>}
+   {!mobile&&<label><input type="checkbox" checked={shareCredentials} disabled={busy} onChange={event=>setShareCredentials(event.target.checked)}/>同时传给这台手机已配置的 DeepSeek 和豆包语音配置</label>}
    <small>扫码可同步人格、聊天和记忆。分享 API 配置需要电脑端单独勾选。</small>
   </section>
-  {code&&!mobile&&<Modal title="用手机扫一扫" closeLabel="关闭二维码" onClose={cancelCode} className="qr-modal"><p>打开手机端“连接”里的“扫一扫”。{JSON.parse(code.text).credentials===true&&'本次也授权分享 API 配置，手机已有的冲突配置会保留。'}</p><img className="pair-qr" alt="一次性连接二维码" src={`data:image/svg+xml,${encodeURIComponent(code.svg)}`}/><p className="qr-expiry" role="status">{seconds} 秒后过期 · 连接成功自动关闭</p><small>仅向你信任的手机展示。关闭弹窗会立即取消本次连接授权。</small></Modal>}
+  {code&&!mobile&&<Modal title="用手机扫一扫" closeLabel="关闭二维码" onClose={cancelCode} className="qr-modal"><p>打开手机端「设置 → 同步」里的「扫一扫」。{code.shares_credentials&&'本次也授权分享 API 配置，手机已有的冲突配置会保留。'}</p><img className="pair-qr" alt="一次性连接二维码" src={`data:image/svg+xml,${encodeURIComponent(code.svg)}`}/><p className="qr-expiry" role="status">{seconds} 秒后过期 · 连接成功自动关闭</p><small>仅向你信任的手机展示。关闭弹窗会立即取消本次连接授权。</small></Modal>}
   {scanning&&mobile&&<Modal title="扫一扫" closeLabel="关闭扫码" onClose={()=>setScanning(false)} className="scanner-modal"><p>请扫描可信电脑显示的二维码。电脑若授权分享 API 配置，手机会保存到系统安全存储。</p><PairScanner onResult={scanned}/></Modal>}
   <section className="settings-card connected-card"><div className="card-heading"><h2>已配对设备</h2><button disabled={!nativeAvailable||busy||!status?.enabled} onClick={()=>void command('sync')}>手动同步</button></div>
    {!status?.peers.some(peer=>!peer.revoked)&&<div className="connection-empty"><Icon name="sync"/><p>还没有连接设备</p><small>{mobile?'扫描电脑上的二维码开始连接':'让手机扫一扫，连接后会显示在这里'}</small></div>}

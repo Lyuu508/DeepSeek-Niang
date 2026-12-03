@@ -22,8 +22,8 @@ export const voiceAPI = {
   prefs: (personaId: string, update?: VoicePreferences) =>
     invoke<VoicePreferences>('voice_preferences', { personaId, update }),
   voices: () => invoke<VoiceOption[]>('voice_voices'),
-  speak: (personaId: string, session: string, text: string) =>
-    invoke<Take>('voice_speak', { personaId, session, text }),
+  speak: (personaId: string, session: string, text: string, localOnly: boolean) =>
+    invoke<Take>('voice_speak', { personaId, session, text, localOnly }),
   guide: (personaId: string) => invoke<Guide>('voice_guide', { personaId }),
   record: (personaId: string, session: string, action: RecordAction) =>
     invoke<string | null>('voice_record', { personaId, session, action }),
