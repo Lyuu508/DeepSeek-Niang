@@ -284,7 +284,17 @@
       "androidApi35UpgradeRun": 47252748707,
       "androidApplicationId": "io.local.deepseekcompanion",
       "androidCertificateSha256": "9de96ea5fb1d0b3f91ea73d9a16c030428453b15838927a85f86773eaef208a1",
-      "androidSha256": "105afe29683cac9608ac2c6924b135926a57469c1e8f7280765e8d7b4cbabe7b",
+      "androidSha256": "104e3a4c315a8323c3a63d09eba90a1473dbc81f535e9e8fcaffc54c8b279b16",
+      "androidRepair": {
+        "commit": "8a1f12b92aaffa3d598ad0d677eb8cf588bf485e",
+        "previousSha256": "105afe29683cac9608ac2c6924b135926a57469c1e8f7280765e8d7b4cbabe7b",
+        "ciRun": 47290677100,
+        "publishRun": 47293892563,
+        "upgradeRuns": {
+          "0.1.5": 47292070564,
+          "0.1.6": 47292097805
+        }
+      },
       "windowsSha256": "4981225ffe2ccf2fa469bef4979914f750e0626b47a94e755b9f0dd1327d8c29",
       "androidEmulatorUpgradeFrom": "0.1.5",
       "windowsHostedUpgradeFrom": "0.1.5",

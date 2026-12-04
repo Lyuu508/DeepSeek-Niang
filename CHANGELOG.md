@@ -9,6 +9,7 @@
 - 双端使用「设置 → 记忆」管理本地数据，「设置 → 同步」连接设备，人物与聊天偏好统一放在人格管理中。桌面聊天右栏上方显示好感度、清醒状态、精力和当前活动，下方展示当前心情、强度、记录来源与五项关系进度。
 - 语音合成接入火山引擎豆包，继续支持本机录音转写、离线音色与试听。
 - 桌面按钮保留可见边框，悬停渐变随指针位置展开。配对码改用紧凑编码，扫码认证完成后同步在后台进行。[使用与验证范围](docs/V016_OPTIMIZATION.md)
+- 修复 Android 安装已下载更新时遇到的网络错误。GitHub 短时不可用时，可继续核验已下载的 APK 并打开系统安装器。签名检查和安装前本地备份仍在安装流程中执行。[修复源码](https://github.com/Lyuu508/DeepSeek-Niang/commit/8a1f12b92aaffa3d598ad0d677eb8cf588bf485e)
 
 - Windows 托管环境与 Android API 35、36 模拟器已通过从 v0.1.5 覆盖升级。[正式发布](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.6) · [验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/TEST-REPORT.md)
 

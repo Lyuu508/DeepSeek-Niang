@@ -6,7 +6,7 @@
 
 **v0.1.6 正式版**将心情、来源和五项关系进度放在 Windows 聊天右栏下方，并优化双端入口、媒体问答、豆包语音和二维码配对。[发布页](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.6) · [功能与配置](docs/V016_OPTIMIZATION.md) · [更新日志](CHANGELOG.md)
 
-双端安装包均来自 `3f25fcb`，从 v0.1.5 覆盖升级已通过 Windows 托管运行器和 Android API 35、36 模拟器检查。[源码](https://github.com/Lyuu508/DeepSeek-Niang/tree/3f25fcb90bdacaf0ca884d3efcad0b81c8fb016b) · [验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/TEST-REPORT.md) · [SHA-256 校验](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/SHA256SUMS.txt)
+Windows 安装包来自 `3f25fcb`，Android 更新修复包来自 `8a1f12b`。如果 v0.1.5 提示 APK 已下载但安装时无法访问 GitHub，请用浏览器下载上方 APK 后直接覆盖安装。[Windows 原版验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/TEST-REPORT.md) · [Android 覆盖 v0.1.5](https://github.com/Lyuu508/DeepSeek-Niang/actions/runs/47292070564) · [Android 覆盖原 v0.1.6](https://github.com/Lyuu508/DeepSeek-Niang/actions/runs/47292097805) · [SHA-256 校验](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/SHA256SUMS.txt)
 
 v0.0.10 为 Windows 和 Android 更新海洋主题，包含三视图生成的角色素材、主题配色、深海夜色和全套页面设计。[设计与验收](docs/V010_OCEAN_UI.md) · [素材清单](assets/branding/ocean-art.json)
 
