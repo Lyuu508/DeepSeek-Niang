@@ -206,7 +206,9 @@ pub async fn update_install(
     {
         return Err("UPDATE_CHECK_REQUIRED");
     }
-    let current = Updater::new()?.check(CURRENT, PLATFORM).await?;
+    let current = Updater::new()?
+        .check_for_install(CURRENT, PLATFORM, session.latest.as_ref())
+        .await?;
     if !session.ready.as_ref().is_some_and(|download| {
         current
             .as_ref()

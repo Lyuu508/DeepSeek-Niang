@@ -189,6 +189,17 @@ impl Updater {
         Ok(Some(parsed_release(release, current, platform)?))
     }
 
+    /// Try to detect a changed release before installation. Android can use the
+    /// session's authenticated metadata if GitHub is temporarily unreachable.
+    pub async fn check_for_install(
+        &self,
+        current: &str,
+        platform: Platform,
+        checked: Option<&Latest>,
+    ) -> Result<Option<Latest>> {
+        release_for_install(platform, checked, self.check(current, platform)).await
+    }
+
     pub async fn download(
         &self,
         latest: &Latest,
@@ -260,6 +271,20 @@ impl Updater {
             sha256,
             version: latest.view.version.clone(),
         })
+    }
+}
+
+async fn release_for_install(
+    platform: Platform,
+    checked: Option<&Latest>,
+    refresh: impl Future<Output = Result<Option<Latest>>>,
+) -> Result<Option<Latest>> {
+    if !matches!(platform, Platform::AndroidArm64) {
+        return refresh.await;
+    }
+    match tokio::time::timeout(Duration::from_secs(3), refresh).await {
+        Ok(Err("UPDATE_NETWORK_FAILED" | "UPDATE_TIMEOUT")) | Err(_) => Ok(checked.cloned()),
+        Ok(result) => result,
     }
 }
 
@@ -379,6 +404,102 @@ mod tests {
         serde_json::from_value(json!({"tag_name":tag,"draft":false,"prerelease":false,
             "published_at":"2026-11-21T00:00:00Z","body":"changes","assets":assets}))
         .unwrap()
+    }
+
+    fn android_release() -> Release {
+        let mut release = release("v0.1.1");
+        let name = "DeepSeek-Niang_0.1.1_android-arm64.apk";
+        release.assets[0].name = name.into();
+        release.assets[0].browser_download_url = format!("{RELEASES}v0.1.1/{name}");
+        release
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn android_install_uses_verified_session_when_refresh_is_unavailable() {
+        use std::future::{pending, ready};
+
+        let platform = Platform::AndroidArm64;
+        let checked = parsed_release(android_release(), "0.1.0", platform).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let download = Download {
+            path: directory.path().join("fixture.apk"),
+            _directory: directory,
+            sha256: "a".repeat(64),
+            version: "0.1.1".into(),
+        };
+        for error in ["UPDATE_NETWORK_FAILED", "UPDATE_TIMEOUT"] {
+            let latest = release_for_install(platform, Some(&checked), ready(Err(error)))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(latest.matches_download(&download));
+        }
+        let start = tokio::time::Instant::now();
+        let latest = release_for_install(platform, Some(&checked), pending())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(tokio::time::Instant::now() - start <= Duration::from_secs(3));
+        assert!(latest.matches_download(&download));
+        assert!(
+            release_for_install(platform, None, ready(Err("UPDATE_NETWORK_FAILED")))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn android_install_respects_release_replacement_and_withdrawal() {
+        use std::future::ready;
+
+        let platform = Platform::AndroidArm64;
+        let checked = parsed_release(android_release(), "0.1.0", platform).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let download = Download {
+            path: directory.path().join("fixture.apk"),
+            _directory: directory,
+            sha256: "a".repeat(64),
+            version: "0.1.1".into(),
+        };
+        let mut changed = android_release();
+        changed.assets[0].digest = Some(format!("sha256:{}", "b".repeat(64)));
+        let changed = parsed_release(changed, "0.1.0", platform).unwrap();
+        let latest = release_for_install(platform, Some(&checked), ready(Ok(Some(changed))))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!latest.matches_download(&download));
+        assert!(
+            release_for_install(platform, Some(&checked), ready(Ok(None)))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            release_for_install(
+                platform,
+                Some(&checked),
+                ready(Err("UPDATE_METADATA_INVALID"))
+            )
+            .await,
+            Err("UPDATE_METADATA_INVALID")
+        ));
+    }
+
+    #[tokio::test]
+    async fn windows_install_still_requires_a_fresh_release_check() {
+        let platform = Platform::WindowsX64;
+        let checked = parsed_release(release("v0.1.1"), "0.1.0", platform).unwrap();
+        assert!(matches!(
+            release_for_install(
+                platform,
+                Some(&checked),
+                std::future::ready(Err("UPDATE_NETWORK_FAILED"))
+            )
+            .await,
+            Err("UPDATE_NETWORK_FAILED")
+        ));
     }
 
     #[test]

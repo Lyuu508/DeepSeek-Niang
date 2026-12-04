@@ -237,6 +237,10 @@ def main(original, candidate, evidence):
             upgrade_fixture = seed_existing_android_profile(Path(temporary.name))
         assert b'Success' in adb('install', '-r', str(candidate), timeout=120)
         assert install_time(details['version_code'], details['version']) == first
+        package_path = shell('pm', 'path', APP).removeprefix('package:')
+        assert re.fullmatch(r'/data/app/[\w/+=~.-]+/base\.apk', package_path), 'Expected a single installed APK'
+        assert shell('sha256sum', package_path).split()[0] == details['sha256']
+        report['installed_candidate_digest_verified'] = True
         report['upgrade_installed'] = True
         launch()
         report['launch_status_ok'] = True

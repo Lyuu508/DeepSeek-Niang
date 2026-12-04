@@ -9,6 +9,10 @@ on:
         description: 'Build an unsigned APK with the original application ID for upgrade testing'
         type: boolean
         default: false
+      android_only:
+        description: 'Build Android without rebuilding the Windows package'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -115,4 +119,5 @@ jobs:
       signed_android: false
       android_compile_only: true
       android_production_candidate: ${{ (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || (github.event_name == 'workflow_dispatch' && inputs.android_production_candidate) }}
+      android_only: ${{ github.event_name == 'workflow_dispatch' && inputs.android_only }}
       fresh_test_identity: true
