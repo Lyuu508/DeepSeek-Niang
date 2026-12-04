@@ -22,7 +22,7 @@ companion-chat = { path = "../../../crates/companion-chat" }
 companion-secrets = { path = "../../../crates/companion-secrets" }
 companion-update = { path = "../../../crates/companion-update" }
 tauri-plugin-companion-keystore = { path = "../../../plugins/companion-keystore" }
-uuid = { version = "=1.29.2", features = ["v4"] }
+uuid = { version = "=1.29.3", features = ["v4"] }
 
 serde_json = "=1.0.154"
 serde = { version = "=1.0.229", features = ["derive"] }
