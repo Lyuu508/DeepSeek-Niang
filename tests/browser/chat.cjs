@@ -211,13 +211,27 @@ async function configure(page){await settings(page);await setting(page,'API 配�
   assert(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await phone.screenshot({path:path.join(artifact,'phase3-companion-phone-ui-fixture.png'),animations:'disabled'});
   await phone.getByRole('button',{name:'手机聊天',exact:true}).click();assert.equal(await phone.locator('.message.user').count(),1);assert.deepEqual(mobileErrors,[]);
  });
- await check('compact desktop rail and persona-only chat options apply the six turn preset',async()=>{
+ await check('desktop rail shows mood and five relationship meters below status and stays scrollable',async()=>{
   await chat(page);
   const rail=page.getByRole('region',{name:'当前人格资料'});
   assert(await rail.getByRole('progressbar',{name:'当前好感度'}).isVisible());
   for(const label of ['清醒状态','精力','当前活动'])assert(await rail.getByText(label,{exact:true}).isVisible());
+  const details=rail.getByRole('region',{name:'心情与关系'});
+  assert(await details.getByText('当前心情',{exact:true}).isVisible());
+  assert.match(await details.locator('.rail-mood-record').innerText(),/心情强度\s+\d+%[\s\S]*UI 模拟夹具/);
+  assert.equal(await details.getByRole('progressbar').count(),5);
+  for(const label of ['熟悉','信任','好感','亲密','舒适'])assert(await details.getByRole('progressbar',{name:label+'程度',exact:true}).isVisible());
+  assert((await details.boundingBox()).y>(await rail.getByText('当前活动',{exact:true}).boundingBox()).y);
   assert.equal(await rail.getByRole('button').count(),0);
   await page.screenshot({path:path.join(artifact,'desktop-status-controls-ui-fixture.png'),animations:'disabled'});
+  const viewport=page.viewportSize();
+  await page.setViewportSize({width:1200,height:570});
+  await details.getByRole('progressbar',{name:'舒适程度',exact:true}).scrollIntoViewIfNeeded();
+  assert(await rail.evaluate(el=>el.scrollTop>0&&el.scrollWidth<=el.clientWidth));
+  await page.setViewportSize(viewport);
+  assert.equal(await phone.getByRole('region',{name:'心情与关系'}).count(),0);
+ });
+ await check('persona-only chat options apply the six turn preset',async()=>{
   await personaEditor(page);assert(await page.getByLabel('如何称呼你').isVisible());
   await page.getByRole('button',{name:'节省 Token：近期 6 轮 + 按需找回旧聊',exact:true}).click();assert.equal(await page.getByLabel('最多保留轮数',{exact:true}).inputValue(),'6');
   await page.getByRole('button',{name:'保存聊天设置',exact:true}).click();await page.getByText('聊天与人设设置已保存，新消息将使用这些设置。',{exact:true}).waitFor();

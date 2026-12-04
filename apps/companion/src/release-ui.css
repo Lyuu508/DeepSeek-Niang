@@ -375,6 +375,11 @@
 .app .companion-overview dl div { display: grid; grid-template-columns: auto minmax(0,1fr); gap: .5rem; align-items: baseline; }
 .app .companion-overview dt { display: flex; gap: .35rem; align-items: center; color: var(--muted); }
 .app .companion-overview dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
+.app .companion-rail:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.app .companion-rail-details { padding: .85rem .95rem 1rem; border-top: 1px solid var(--line); }
+.app .rail-mood-record { display: grid; gap: .15rem; margin: .45rem 0 .6rem; }
+.app .rail-mood-record p { margin: 0; overflow-wrap: anywhere; }
+.app .companion-rail-details .relation-meters { margin: 0; padding-bottom: 0; }
 .app .settings-memory-content .memory-tabs { display: flex; flex-wrap: wrap; gap: .45rem; margin: .65rem 0 .95rem; }
 .app .settings-memory-content .memory-tabs button { min-height: 38px; padding: .4rem .68rem; }
 .app[data-platform=android] .settings-memory-content .memory-tabs button { min-height: 44px; }

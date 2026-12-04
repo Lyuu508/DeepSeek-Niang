@@ -74,6 +74,7 @@ titles = {
     '0.1.2': 'DeepSeek娘 v0.1.2 · 记忆与人格成长更新',
     '0.1.4': 'DeepSeek娘 v0.1.4 · 安全与系统稳定性专项更新',
     '0.1.5': 'DeepSeek娘 v0.1.5 · 现实时间与自主虚拟生活更新',
+    '0.1.6': 'DeepSeek娘 v0.1.6 · 陪伴状态、媒体与扫码优化',
 }
 title = titles.get(version, f'DeepSeek娘 {tag}') if stable else f'{version}测试版'
 # Keep the actual ID returned by our create operation for safe failed-draft cleanup.
