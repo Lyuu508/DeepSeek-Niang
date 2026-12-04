@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@deepseek/contracts": "0.1.6",
-    "@tauri-apps/api": "2.12.4",
+    "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-notification": "2.8.1",
     "jsqr": "1.4.0",
     "react": "19.3.1",
