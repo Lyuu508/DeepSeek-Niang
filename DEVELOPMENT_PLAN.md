@@ -1,3 +1,7 @@
+# v0.1.6 陪伴状态与双端优化
+
+双端正式版已公开，Windows 右栏显示当前心情与五项关系进度。已通过 Windows 托管运行器和 Android API 35、36 模拟器覆盖升级。[正式发布](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.6) · [功能与配置](docs/V016_OPTIMIZATION.md) · [验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/TEST-REPORT.md)
+
 # v0.1.1 双端界面返工
 
 本轮沿用 schema 10，推进双端交互、视频问答、表情、云语音、配对配置和安全更新。Windows EXE、Android 验收 APK、校验清单和测试报告已公开。完整长视频、B站官方账号接口、虚拟媒体生成、正式 Android 升级与实机验收仍待完成。[验收发布页](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.1-acceptance.1) · [v0.1.1 进度与限制](docs/V011_DEVELOPMENT.md)

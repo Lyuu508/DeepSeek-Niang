@@ -270,6 +270,28 @@
       "physicalWindowsAndroidTested": false,
       "deepseekLiveTested": false,
       "windowsLifeViewRun": 47062172273
+    },
+    {
+      "version": "0.1.6",
+      "tag": "v0.1.6",
+      "androidVersionCode": 1017,
+      "distribution": "upgrade",
+      "commit": "3f25fcb90bdacaf0ca884d3efcad0b81c8fb016b",
+      "releaseId": 468618957,
+      "ciRun": 47251092448,
+      "publishRun": 47253592449,
+      "androidUpgradeRun": 47252748569,
+      "androidApi35UpgradeRun": 47252748707,
+      "androidApplicationId": "io.local.deepseekcompanion",
+      "androidCertificateSha256": "9de96ea5fb1d0b3f91ea73d9a16c030428453b15838927a85f86773eaef208a1",
+      "androidSha256": "105afe29683cac9608ac2c6924b135926a57469c1e8f7280765e8d7b4cbabe7b",
+      "windowsSha256": "4981225ffe2ccf2fa469bef4979914f750e0626b47a94e755b9f0dd1327d8c29",
+      "androidEmulatorUpgradeFrom": "0.1.5",
+      "windowsHostedUpgradeFrom": "0.1.5",
+      "sameProfileDataVerifiedOnBothPlatforms": true,
+      "schemaAfter": 13,
+      "physicalWindowsAndroidTested": false,
+      "deepseekLiveTested": false
     }
   ]
 }

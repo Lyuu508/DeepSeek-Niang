@@ -1,6 +1,6 @@
 # 安全与隐私说明
 
-当前正式版为 v0.1.4。历史试验安装身份与旧同步规则见文末阶段记录。
+当前正式版为 v0.1.6。历史试验安装身份与旧同步规则见文末阶段记录。
 
 ## 当前数据与密钥边界
 
@@ -13,7 +13,7 @@
 
 ## 安装身份与更新
 
-Android v0.1.4 正式身份为 `io.local.deepseekcompanion`，版本代码为 1015，使用 v0.1.3 同一证书。Windows x64 正式 EXE 的 Authenticode 状态为 `NotSigned`，应用内启动安装器需要 Windows 可验证的签名。正式发布页提供覆盖安装包和 SHA-256 校验文件。
+Android v0.1.6 正式身份为 `io.local.deepseekcompanion`，版本代码为 1017，使用 v0.1.5 同一证书。Windows x64 正式 EXE 的 Authenticode 状态为 `NotSigned`，应用内启动安装器需要 Windows 可验证的签名。正式发布页提供覆盖安装包和 SHA-256 校验文件。
 
 详见[签名与升级](docs/TEST_SIGNING_SETUP.md)、[数据保护](docs/USAGE.md#升级与数据保护)、[本版安全审查](docs/PHASE4_SECURITY_REVIEW.md)及[验证范围](docs/VALIDATION.md)。未选择项目许可证，也未将第三方依赖许可套用到本项目或素材。
 

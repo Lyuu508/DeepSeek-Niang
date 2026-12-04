@@ -10,6 +10,8 @@
 - 语音合成接入火山引擎豆包，继续支持本机录音转写、离线音色与试听。
 - 桌面按钮保留可见边框，悬停渐变随指针位置展开。配对码改用紧凑编码，扫码认证完成后同步在后台进行。[使用与验证范围](docs/V016_OPTIMIZATION.md)
 
+- Windows 托管环境与 Android API 35、36 模拟器已通过从 v0.1.5 覆盖升级。[正式发布](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.6) · [验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/TEST-REPORT.md)
+
 ## v0.1.5 · 现实时间与自主虚拟生活更新
 
 - 使用 IANA 时区和单调时钟维护现实时间、动态作息、虚拟精力与持久化睡眠。异常退出后恢复虚拟状态和真实任务检查点。

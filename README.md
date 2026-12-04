@@ -2,17 +2,17 @@
 
 一款面向 Windows 与 Android 的本地优先 AI 陪伴软件，让不同人格拥有各自延续的聊天、记忆与虚拟日常。
 
-**[下载 v0.1.5 Windows EXE](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/DeepSeek-Niang_0.1.5_windows-x64-setup.exe) · [下载 v0.1.5 Android APK](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/DeepSeek-Niang_0.1.5_android-arm64.apk) · [安装与首次使用](#安装与首次使用)**
+**[下载 v0.1.6 Windows EXE](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/DeepSeek-Niang_0.1.6_windows-x64-setup.exe) · [下载 v0.1.6 Android APK](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/DeepSeek-Niang_0.1.6_android-arm64.apk) · [安装与首次使用](#安装与首次使用)**
 
-**v0.1.5 正式版**新增现实时间感知、动态虚拟生物钟、虚拟精力与生活时间轴。Windows 和 Android 均内置本地 Agent Core。Android 沿用正式包名和原证书，版本代码为 1016。[发布页](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.5) · [功能与迁移说明](docs/V015_RUNTIME.md) · [更新日志](CHANGELOG.md)
+**v0.1.6 正式版**将心情、来源和五项关系进度放在 Windows 聊天右栏下方，并优化双端入口、媒体问答、豆包语音和二维码配对。[发布页](https://github.com/Lyuu508/DeepSeek-Niang/releases/tag/v0.1.6) · [功能与配置](docs/V016_OPTIMIZATION.md) · [更新日志](CHANGELOG.md)
 
-双端安装包均来自 `82535dd`。Windows 托管运行器、Android API 35 和 API 36 模拟器完成 v0.1.4 覆盖升级，核对了原人格、聊天、记忆和日记。[源码](https://github.com/Lyuu508/DeepSeek-Niang/tree/82535dd68e53a33a5dc5f5dbedd1761bc3eaeb5a) · [构建报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/BUILD-RESULTS.json) · [SHA-256 校验](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.5/SHA256SUMS.txt)
+双端安装包均来自 `3f25fcb`，从 v0.1.5 覆盖升级已通过 Windows 托管运行器和 Android API 35、36 模拟器检查。[源码](https://github.com/Lyuu508/DeepSeek-Niang/tree/3f25fcb90bdacaf0ca884d3efcad0b81c8fb016b) · [验收报告](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/TEST-REPORT.md) · [SHA-256 校验](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/SHA256SUMS.txt)
 
 v0.0.10 为 Windows 和 Android 更新海洋主题，包含三视图生成的角色素材、主题配色、深海夜色和全套页面设计。[设计与验收](docs/V010_OCEAN_UI.md) · [素材清单](assets/branding/ocean-art.json)
 
 v0.0.6 的桌宠已整合到 Windows 主客户端。透明角色能在桌面上自动走动，也支持直接拖动、点击挥手和双击聊天。[使用与验收](docs/phases/05-desktop-pet.md) · [dsh-pet 动画署名](apps/companion/src/desktop-pet/media/NOTICE.md)
 
-**v0.1.6 开发版**将看图和视频抽帧放进聊天。授权后使用 DeepSeek Flash 分析画面。可连接本机或局域网 ComfyUI 生图，并在「设置 → 语音」用豆包语音朗读。[功能与配置](docs/V016_OPTIMIZATION.md)
+看图和视频抽帧可在聊天中使用。授权后使用 DeepSeek Flash 分析画面。可连接本机或局域网 ComfyUI 生图，并在「设置 → 语音」用豆包语音朗读。[功能与配置](docs/V016_OPTIMIZATION.md)
 
 两端可从聊天中使用本机朗读和语音输入。「设置 → 语音」包含本机音色、录音转写和原创元音唱段试听。[系统语音的设备要求](docs/phases/07-voice-singing.md)
 
@@ -62,6 +62,15 @@ v0.1.1 返工的桌面与竖屏修改前后截图、布局测量及浏览页已�
 自动记忆和旧聊检索采用本地规则，可能遗漏或未命中。重要信息建议手动核对、保存，不承诺无限记忆。
 
 ## 下载安装
+
+### v0.1.6 正式版
+
+| 平台 | 安装包 | 适用范围 |
+| --- | --- | --- |
+| Windows | [下载安装程序 EXE](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/DeepSeek-Niang_0.1.6_windows-x64-setup.exe) | Windows 10/11，x64 |
+| Android | [下载 ARM64 APK](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/DeepSeek-Niang_0.1.6_android-arm64.apk) | Android 10 及以上，ARM64 |
+
+可直接覆盖安装 v0.1.5。Android 继续使用原包名 `io.local.deepseekcompanion` 和签名证书，版本代码为 1017。[SHA-256 校验](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/SHA256SUMS.txt) · [构建记录](https://github.com/Lyuu508/DeepSeek-Niang/releases/download/v0.1.6/BUILD-RESULTS.json)
 
 ### v0.1.5 正式版
 
@@ -126,14 +135,14 @@ Android 继续沿用已公开 v0.1.1 验收包的包名 `io.local.deepseekcompan
 ## 安装与首次使用
 
 1. **下载并校验。** 从上面的官方 Release 下载对应安装包，对照 SHA-256 清单。已有用户先阅读[升级与数据保护说明](docs/USAGE.md#升级与数据保护)。
-2. **安装 Windows 版。** 完全退出旧程序后运行 EXE。启动后打开顶栏「桌宠」，勾选「显示桌宠」。缺少 WebView2 时，使用微软官方运行库。v0.1.5 正式 EXE 沿用未做 Authenticode 签名的分发方式，系统可能提示未知发布者。请保留系统防护。
+2. **安装 Windows 版。** 完全退出旧程序后运行 EXE。启动后打开顶栏「桌宠」，勾选「显示桌宠」。缺少 WebView2 时，使用微软官方运行库。v0.1.6 正式 EXE 沿用未做 Authenticode 签名的分发方式，系统可能提示未知发布者。请保留系统防护。
 3. **安装 Android 版。** 按系统提示为所用浏览器或文件管理器临时允许安装 APK。若提示签名冲突，停止并保留旧应用及数据，不要通过卸载来强行安装。
 4. **配置聊天。** 打开“设置”，先验证安全存储，再保存自己的 DeepSeek API Key。密钥由本机系统安全存储保管，不要贴到 Issue、聊天记录或公开截图中。
 5. **开始使用。** 进入默认人格聊天，或通过「人格管理」创建自己的角色。在「设置 → 记忆」核对和管理长期记忆，v0.1.5 请打开「本地数据」。
 6. **连接另一台设备。** 两端使用同一版本，接入可互访的同一局域网。在「设置 → 同步」用电脑显示连接码、手机扫一扫。v0.1.5 请打开「局域网同步」。有线电脑和同一路由器下的 Wi-Fi 手机也可配对。
 7. **按需开启日常与分享。** 在陪伴设置中调整虚拟日常、主动交流、安静时段和通知。新建配置的主动消息与模型生成默认关闭；升级保留原设置。模型生成需要另外开启并设置预算。
 
-在电脑端勾选分享 API 配置后，软件才会通过加密连接交接本机配置。v0.1.6 开发版分享 DeepSeek 和豆包语音配置。遇到配置冲突时保留手机的值。解除配对后，如需撤销已复制的密钥，请在手机删除密钥或到对应提供商轮换。
+在电脑端勾选分享 API 配置后，软件才会通过加密连接交接本机配置。v0.1.6 支持分享 DeepSeek 和豆包语音配置。遇到配置冲突时保留手机的值。解除配对后，如需撤销已复制的密钥，请在手机删除密钥或到对应提供商轮换。
 
 更多步骤见[使用说明](docs/USAGE.md)与[常见问题](docs/FAQ.md)。
 
