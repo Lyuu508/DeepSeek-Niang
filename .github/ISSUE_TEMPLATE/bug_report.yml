@@ -1,0 +1,70 @@
+name: 故障反馈
+description: 反馈聊天、更新、扫码同步、记忆等功能中的异常。
+title: "[问题] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请描述实际遇到的问题，方便我们复现和排查。
+
+        Issue 和附件会公开显示。提交前请遮住 API Key、配对二维码、登录凭据和私人聊天。日志只保留相关的脱敏片段。
+
+        潜在安全漏洞请按安全说明中的渠道反馈。[安全与隐私说明](https://github.com/Lyuu508/DeepSeek-Niang/blob/main/SECURITY.md)
+  - type: input
+    id: app_version
+    attributes:
+      label: 应用版本
+      description: 在「关于」查看。同步问题请填写电脑和手机两端版本，覆盖升级问题请同时填写升级前后的版本。
+      placeholder: 例如，电脑 v0.1.6，手机从 v0.1.5 升级到 v0.1.6
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 使用平台
+      options:
+        - Windows
+        - Android
+        - Windows 与 Android 配对使用
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 系统与设备
+      description: 填写系统版本和相关设备型号。配对问题请补充两端系统，以及有线、Wi-Fi 或虚拟组网等连接方式。
+      placeholder: 例如，Windows 11 24H2；手机 Android 15。电脑接网线，手机连接同一路由器的 Wi-Fi。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤
+      description: 从打开哪个页面开始，依次操作了什么。偶发问题可以说明出现频率。
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 实际表现与预期
+      description: 尽量保留页面上的报错原文，方便定位。
+      placeholder: |
+        实际发生了什么……
+        希望发生什么……
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 截图与错误信息（选填）
+      description: 可以粘贴截图或脱敏后的错误片段。请检查附件中的个人信息，保留相关页面和报错即可。
+  - type: textarea
+    id: context
+    attributes:
+      label: 其他相关情况（选填）
+      description: 例如升级前是否正常、是否使用插件、是否在后台运行。模型或语音问题可写服务商和模型名称，密钥请留在自己的设备上。

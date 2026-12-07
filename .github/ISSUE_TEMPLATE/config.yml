@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 常见问题
+    url: https://github.com/Lyuu508/DeepSeek-Niang/blob/main/docs/FAQ.md
+    about: 查看安装、配置和使用中常见问题的说明。
+  - name: 安全漏洞反馈
+    url: https://github.com/Lyuu508/DeepSeek-Niang/blob/main/SECURITY.md
+    about: 查看潜在安全漏洞的反馈渠道和敏感资料处理说明。

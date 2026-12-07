@@ -176,6 +176,7 @@ Android 继续沿用已公开 v0.1.1 验收包的包名 `io.local.deepseekcompan
 - [使用说明](docs/USAGE.md) · [常见问题](docs/FAQ.md)
 - [更新日志](CHANGELOG.md) · [历史版本](https://github.com/Lyuu508/DeepSeek-Niang/releases)
 - [问题反馈](https://github.com/Lyuu508/DeepSeek-Niang/issues) · [安全说明](SECURITY.md)
+- [贡献指南](CONTRIBUTING.md) · [提交问题或建议](https://github.com/Lyuu508/DeepSeek-Niang/issues/new/choose)
 - [开发与构建](docs/BUILDING.md) · [文档与验证索引](docs/README.md)
 
 反馈时请提供两端版本、系统版本、复现步骤和脱敏错误信息，不要上传 API Key、配对二维码、私钥或私人数据库。
