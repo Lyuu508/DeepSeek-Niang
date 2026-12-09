@@ -124,8 +124,10 @@ async function open(platform) {
   const windows = await open('windows');
   const win = windows.page;
   await check('Windows playback decodes audio, pauses, mutes, and clears the PCM meter', async () => {
+    await win.getByRole('button', { name: '聊天记录', exact: true }).click();
     await win.getByRole('button', { name: '朗读', exact: true }).click();
     await win.getByText('正在播放', { exact: true }).waitFor();
+    await win.locator('.chat-character-scene [data-focus="speaking"]').waitFor();
     await win.waitForFunction(() => window.voiceFixture.chunks >= 2 && window.voiceFixture.meter > 0);
     await win.getByRole('button', { name: '暂停播放', exact: true }).click();
     await win.getByRole('button', { name: '继续播放', exact: true }).waitFor();
@@ -177,6 +179,7 @@ async function open(platform) {
     await phone.getByRole('button', { name: '完成录音' }).click();
     await phone.getByText('已把识别结果填入输入框。').waitFor();
     assert.equal(await phone.locator('#chat-input').inputValue(), '语音测试文本');
+    await phone.getByRole('button', { name: '聊天记录', exact: true }).click();
     await phone.getByRole('button', { name: '朗读', exact: true }).click();
     await phone.getByText('正在播放', { exact: true }).waitFor();
     await phone.evaluate(() => { window.voiceFixture.focus = false; });
