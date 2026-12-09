@@ -1,6 +1,7 @@
-import { PageHeader, moodArt } from './OceanDesign';
 import {LifePanel} from './LifePanel';
 import {RhythmCard} from './RhythmCard';
+import {LivingSceneCard,type SceneAppearance} from './LivingScene';
+import type {SceneView} from './living-scene';
 import {ModelUsagePanel} from './ModelUsagePanel';
 import {enableNotifications} from './notifications';
 import {useEffect,useState} from 'react';
@@ -13,26 +14,23 @@ const activityNames:Record<string,string>={auto:'按照当前情况选择',wake:
 const minuteText=(value:number)=>String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');
 const parseMinute=(value:string)=>{const parts=value.split(':').map(Number);return parts[0]*60+parts[1];};
 
-export function CompanionPanel({data,persona,onRefresh,onError,onMemories,onLifeSource,compact=false}:{compact?:boolean;data:CompanionSnapshot|null;persona?:Persona;onRefresh:()=>Promise<void>;onError:(error:ChatFailure|null)=>void;onMemories:()=>void;onLifeSource?:(entry:LifeTimelineEvent)=>void}){
+export function CompanionPanel({data,persona,scene,appearance,onRefresh,onError,onMemories,onLifeSource}:{data:CompanionSnapshot|null;persona?:Persona;scene:SceneView;appearance:SceneAppearance;onRefresh:()=>Promise<void>;onError:(error:ChatFailure|null)=>void;onMemories:()=>void;onLifeSource?:(entry:LifeTimelineEvent)=>void}){
  const [preferences,setPreferences]=useState<CompanionPreferences|null>(data?.preferences??null);
  const [dirty,setDirty]=useState(false);const [busy,setBusy]=useState(false);const [notice,setNotice]=useState('');
- const [timedScene,setTimedScene]=useState(()=>localStorage.getItem('deepseek.life.scene')==='on');
- function changeScene(enabled:boolean){setTimedScene(enabled);localStorage.setItem('deepseek.life.scene',enabled?'on':'off');}
  async function changeBackground(enabled:boolean){setBusy(true);onError(null);try{await setBackgroundCompanion(enabled);await onRefresh();}catch(error){onError(failure(error));}finally{setBusy(false);}}
  useEffect(()=>{if(!dirty)setPreferences(data?.preferences??null);},[data,dirty]);
  function change<K extends keyof CompanionPreferences>(key:K,value:CompanionPreferences[K]){setDirty(true);setPreferences(old=>old?{...old,[key]:value}:old);}
  async function save(){if(!data||!preferences)return;setBusy(true);setNotice('');onError(null);try{if(preferences.notifications_enabled)await enableNotifications();await native.saveCompanionPreferences(data.persona_id,{...preferences,timezone_offset_minutes:-new Date().getTimezoneOffset()});setDirty(false);await onRefresh();setNotice('陪伴设置已保存，配对设备同步后生效。');}catch(e){onError(failure(e));}finally{setBusy(false);}}
  if(!data||!preferences)return <div className="settings-content"><h1>关系与日常</h1><p>{nativeAvailable?'正在读取当前人格的记录…':'请使用原生客户端查看持久记录。'}</p></div>;
  const {relationship:bond,mood,life,daily_usage:usage}=data;
- return <div className={`settings-content companion-content ${compact?'rail-settings':''}`}>
-  <PageHeader title="慢慢熟悉，一起生活" description="查看关系、情绪和虚拟日常，调整陪伴偏好。"
-   icon="bond" art={compact?undefined:moodArt(data)} scene={compact?undefined:'scene-chat'}/>
+ return <div className="settings-content companion-content">
+  <LivingSceneCard view={scene} persona={persona} appearance={appearance}/>
   {runtimeMode==='mock'&&<p className="notice">以下是 UI 夹具，未验证真实情绪、SQLite、调度或模型回复。</p>}
   {notice&&<p className="notice" role="status">{notice}</p>}
   {data.worker?.error_code&&<p className="notice inline-error" role="status">有一部分记忆或日常处理尚待重试，原聊天已保留。请稍后刷新检查。</p>}
   <div className="companion-status-grid">
    <section className="settings-card"><h2>此刻的心情</h2><MoodDisplay data={data} persona={persona}/><p>{mood.source}</p><p className="field-help">强度 {(mood.intensity_milli/10).toFixed(0)}%{mood.expires_at_ms?' · '+dateTime(mood.expires_at_ms)+' 前逐渐平复':''}。情绪是持久的应用状态，不是随机标签。</p></section>
-   <RhythmCard life={life} scene={timedScene}/>
+   <RhythmCard life={life} scene={appearance.timed}/>
   </div>
   <section className="settings-card bond-card"><div className="card-heading"><div><h2>我们的关系</h2><p>{bond.applied_events} 次有效变化 · {bond.distinct_days} 个有记录的相处日</p></div><span className="relation-stage">{bond.stage}</span></div>
    <BondDimensions bond={bond}/>
@@ -58,7 +56,6 @@ export function CompanionPanel({data,persona,onRefresh,onError,onMemories,onLife
    <p className="field-help">Windows 可最小化或关闭到托盘，退出入口在托盘菜单。Android 在系统允许应用运行时继续推进。</p>
    <label className="check-row"><input type="checkbox" checked={preferences.life_model_enabled??false} onChange={e=>change('life_model_enabled',e.target.checked)}/>允许 DeepSeek 按需决定虚拟活动（计入后台预算）</label>
    <label className="check-row"><input type="checkbox" checked={preferences.consider_user_schedule??false} onChange={e=>change('consider_user_schedule',e.target.checked)}/>参考我在聊天中主动说明的作息</label>
-   <label className="check-row"><input type="checkbox" checked={timedScene} onChange={e=>changeScene(e.target.checked)}/>生活卡片随时段变色</label>
    <div className="two-fields">
     <label>虚拟作息<select value={preferences.sleep_preference??'regular'} onChange={e=>change('sleep_preference',e.target.value as SleepPreference)}>
      <option value="early">早起型</option><option value="regular">规律型</option><option value="night_owl">夜猫子型</option>

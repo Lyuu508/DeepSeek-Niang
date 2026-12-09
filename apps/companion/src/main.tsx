@@ -3,7 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {extractVideoFrames} from './video-media';
 import {PetSettingsCard} from './desktop-pet/PetSettingsCard';
 import {notifyShare} from './notifications';
-import {Component,StrictMode,type ReactNode,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {Component,StrictMode,type ReactNode,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {Bootstrap,ChatEvent,ChatFailure,ChatMessage,Diagnostics,CompanionSnapshot,LifeTimelineEvent} from '@deepseek/contracts';
 import {failure,native,nativeAvailable,rememberDeviceClock,runtimeMode} from './native';
@@ -31,6 +31,8 @@ import {syncAPI} from './sync-native';
 import {PersonaManager} from './PersonaManager';
 import {CompanionPanel} from './CompanionPanel';
 import {CompanionRail} from './CompanionRail';
+import {ChatScene,useSceneAppearance} from './LivingScene';
+import {describeScene,type SceneFocus} from './living-scene';
 import {MemoryPanel} from './MemoryPanel';
 import {brandingReady} from './branding';
 import {VoiceControls,VoiceSettings} from './voice/VoiceControls';
@@ -172,6 +174,10 @@ function App(){
  const [timelineDiary,setTimelineDiary]=useState<LifeTimelineEvent>();
  const burst=useRef<{conversation:string;parts:string[];first:number;timer:number}|null>(null);
  const [drafts,setDrafts]=useState<Record<string,string>>({});
+ const [waitingNotes,setWaitingNotes]=useState<Record<string,{text:string;after:string}>>({});
+ const [spotlight,setSpotlight]=useState<{conversation:string;message:string}|null>(null);
+ const [phoneSceneOpen,setPhoneSceneOpen]=useState(()=>!matchMedia('(max-height: 620px)').matches);
+ const phoneSceneId=useId();
  const [images,setImages]=useState<Record<string,ChatImage[]>>({});
  const [videoDraft,setVideoDraft]=useState<{persona:string;file:File}|undefined>();
  const [videoStatus,setVideoStatus]=useState('');
@@ -189,6 +195,7 @@ function App(){
  },[]);
  const [drawer,setDrawer]=useState(false);const [switching,setSwitching]=useState(false);
  const appearance=useAppearance();const {dark}=appearance;const [showHistory,setShowHistory]=useState(false);
+ const sceneAppearance=useSceneAppearance();
  const bottom=useRef<HTMLDivElement>(null);const scroll=useRef<HTMLDivElement>(null);const nearBottom=useRef(true);const input=useRef<HTMLTextAreaElement>(null);
  const font=useFontScale(boot?.font_scale,scroll,e=>setError(failure(e)));
  const settings=boot?.settings??previewSettings;
@@ -247,7 +254,12 @@ function App(){
   void native.messages(conversation).then(rows=>{if(!stale)setAllMessages(old=>({...old,[conversation]:epoch===(eventEpoch.current[conversation]??0)?rows:(old[conversation]??[]).reduce(merge,rows)}));}).catch(e=>{if(!stale)setError(failure(e));}).finally(()=>{if(!stale)setLoading(false);});return()=>{stale=true;};
  },[conversation]);
  const rows=allMessages[conversation]??[];const visible=useMemo(()=>rows.filter(m=>m.role==='user'||m.selected||showHistory),[rows,showHistory]);
- useLayoutEffect(()=>{if(nearBottom.current)bottom.current?.scrollIntoView({block:'end'});},[visible,loading]);
+ useEffect(()=>{
+  if(!spotlight)return;
+  const timer=window.setTimeout(()=>setSpotlight(null),10000);
+  return()=>window.clearTimeout(timer);
+ },[spotlight]);
+ useLayoutEffect(()=>{if(nearBottom.current)bottom.current?.scrollIntoView({block:'end'});},[visible,loading,phoneSceneOpen]);
  useEffect(()=>{
   if(!active?.detached)return;let stale=false;const job=active;
   const poll=async()=>{
@@ -274,6 +286,7 @@ function App(){
   eventEpoch.current[thread]=(eventEpoch.current[thread]??0)+1;
   if(event.type==='started'){
    setAllMessages(old=>{let list=(old[event.request.conversation_id]??[]).map(m=>m.user_message_id===event.request.user_message_id?{...m,selected:false}:m);list=merge(merge(list,event.user),event.message);return {...old,[event.request.conversation_id]:list};});
+   if(event.request.conversation_id===latestVoice.current.conversation)setSpotlight(null);
    if(activeRef.current?.request===event.request.request_id)updateActive({...activeRef.current,started:true});
    else if(fromPet&&!activeRef.current)updateActive({request:event.request.request_id,conversation:event.request.conversation_id,started:true});
   }else if(event.type==='delta'){
@@ -287,6 +300,9 @@ function App(){
      }).catch(()=>{});
     }
     const context=latestVoice.current;
+    if(event.conversation_id===context.conversation&&event.message.state==='complete'&&event.message.content.trim()){
+     setSpotlight({conversation:event.conversation_id,message:event.message.id});
+    }
     if(!fromPet&&event.message.finish_reason!=='image'&&runtimeMode==='native'&&requestIsActive(event.request_id)&&event.message.state==='complete'
       &&context.persona&&context.page==='chat'&&context.conversation===event.conversation_id){
      void invoke<boolean>('cloud_voice_auto',{persona:context.persona}).then(enabled=>{
@@ -388,6 +404,31 @@ function App(){
  const connected=nativeAvailable&&!!boot;const canSend=connected&&!!conversation&&boot.key_status.configured&&!active&&!loading&&!switching;
  const title=page==='chat'?persona?.name??'DeepSeek娘':navigation.find(item=>item.page===page)?.label;
  const currentCompanion=companion?.persona_id===boot?.active_persona_id?companion:null;
+ const replying=active?.conversation===conversation&&active.started;
+ const recentReply=spotlight?.conversation===conversation?rows.find(row=>row.id===spotlight.message&&row.selected):undefined;
+ const sceneFocus:SceneFocus=voice.phase==='playing'?'speaking':replying?'replying':recentReply?'chatting':null;
+ const phoneSceneExpanded=phoneSceneOpen&&(!imeOpen||sceneFocus!==null);
+ const scene=describeScene(currentCompanion,sceneFocus,sceneAppearance.timed);
+ const sceneMessage=replying?rows.filter(row=>row.role==='assistant'&&row.selected&&!terminal(row)).at(-1):recentReply;
+ const reply=sceneMessage?{id:sceneMessage.id,text:messageParts('assistant',sceneMessage.content).at(-1)?.trim().slice(0,360)??''}:undefined;
+ const waitingNote=waitingNotes[conversation];
+ const deferUntil=canSend&&!waitingNote&&!burst.current&&drafts[conversation]?.trim()&&!images[conversation]?.length
+  &&videoDraft?.persona!==persona?.id&&currentCompanion?.life?.host_online?scene.busyUntil:null;
+ function removeWaitingNote(){
+  setWaitingNotes(old=>Object.fromEntries(Object.entries(old).filter(([id])=>id!==conversation)));
+ }
+ function sendWaitingNote(){
+  if(!waitingNote||!canSend||activeRef.current||burst.current||switchLock.current||currentThread.current!==conversation)return;
+  removeWaitingNote();
+  void send(undefined,false,false,waitingNote.text);
+ }
+ useEffect(()=>{
+  if(page!=='chat'||!waitingNote||!scene.readyForNote||scene.busyUntil===waitingNote.after||!canSend||voice.phase!=='idle')return;
+  const deliver=()=>{if(!document.hidden)sendWaitingNote();};
+  deliver();
+  document.addEventListener('visibilitychange',deliver);
+  return()=>document.removeEventListener('visibilitychange',deliver);
+ },[page,conversation,waitingNote,scene.readyForNote,scene.busyUntil,canSend,voice.phase]);
  const navigate=(destination:AppPage)=>{setTimelineDiary(undefined);setEditingPersona(undefined);if(destination==='settings')setSettingsSection('appearance');setPage(destination);setDrawer(false);};
  const openSettings=(section:SettingsSection)=>{setTimelineDiary(undefined);setSettingsSection(section);setPage('settings');setDrawer(false);};
  const openSource=(id:string)=>{nearBottom.current=false;setSourceMessage(id);navigate('chat');};
@@ -410,6 +451,7 @@ function App(){
   try{await native.collectSharedMemory(persona.id,id);setCollected(id);await refresh();}
   catch(e){setError(failure(e));}
  }
+ const chatScene={view:scene,persona,motion:sceneAppearance.motion,reply,onOpenReply:openSource,onOpenRoom:()=>navigate('companion')};
  return <div className="app" data-theme={dark?'dark':'light'} data-palette={appearance.value.palette} data-platform={mobile?'android':'desktop'} data-page={page} data-ime={imeOpen}>
   <header>
    <button className="menu-toggle" aria-label="打开侧栏" aria-expanded={drawer} onClick={()=>setDrawer(true)}>
@@ -420,6 +462,10 @@ function App(){
    <div className="header-actions">
     {runtimeMode==='native'&&boot?.platform==='windows'&&<button className="desktop-pet-entry" onClick={()=>openSettings('pet')}><Icon name="pet"/>桌宠</button>}
     <span className={`connection-badge ${boot?.key_status.configured?'ready':''}`}><i/>{boot?.key_status.configured?'密钥已配置':'待配置密钥'}</span>
+    {mobile&&page==='chat'&&<button type="button" className="icon-button" aria-label="角色场景" aria-expanded={phoneSceneExpanded}
+     aria-controls={phoneSceneId} onClick={()=>{if(imeOpen&&!phoneSceneExpanded){input.current?.blur();setPhoneSceneOpen(true);}else setPhoneSceneOpen(open=>!open);}}>
+     <Icon name="persona"/>
+    </button>}
     <button className="icon-button" aria-label="切换深浅色" onClick={()=>appearance.update({mode:dark?'light':'dark'})}><Icon name={dark?'sun':'moon'}/></button>
    </div>
   </header>
@@ -451,13 +497,15 @@ function App(){
    {!brandingReady&&<div className="branding-pending">已指定海滩角色图；原始 PNG 文件待导入，暂不使用替代人物图标。</div>}
    {error&&<div className="error-banner" role="alert"><span>{error.message}<small>{error.code}</small></span><button aria-label="关闭错误提示" onClick={()=>setError(null)}>×</button></div>}
    {reminders.reminder&&<div className="notice plugin-reminder" role="status"><span>提醒 · {reminders.reminder.label}</span><button onClick={()=>void reminders.dismiss(reminders.reminder!.id).catch(e=>setError(failure(e)))}>知道了</button></div>}
-   {page==='about'?<div className="page-scroll"><AboutPage version={boot?.version}/></div>:page==='plugins'?<div className="page-scroll"><PluginManager key={persona?.id} persona={persona?.id??''} name={persona?.name??''}/></div>:page==='companion'?<div className="page-scroll"><CompanionPanel key={boot?.active_persona_id} data={currentCompanion} persona={persona} onRefresh={refresh} onError={setError} onMemories={()=>openSettings('memory')} onLifeSource={openLifeSource}/></div>:page==='settings'?<div className="page-scroll"><SettingsPanel key={boot?.active_persona_id??'loading'} boot={boot} voice={voice} font={font} appearance={appearance} section={settingsSection} onSection={setSettingsSection} mobile={mobile} onRefresh={refresh} onError={setError} onSource={openSource} initialDiary={timelineDiary}/></div>:page==='personas'?<div className="page-scroll"><PersonaManager boot={boot} onSwitch={switchPersona} onRefresh={refresh} onError={setError} editing={editingPersona} onEditCurrent={()=>setEditingPersona(boot?.active_persona_id)} onCloseEditor={()=>setEditingPersona(undefined)} onErased={threads=>{
+   {page==='about'?<div className="page-scroll"><AboutPage version={boot?.version}/></div>:page==='plugins'?<div className="page-scroll"><PluginManager key={persona?.id} persona={persona?.id??''} name={persona?.name??''}/></div>:page==='companion'?<div className="page-scroll"><CompanionPanel key={boot?.active_persona_id} data={currentCompanion} persona={persona} scene={scene} appearance={sceneAppearance} onRefresh={refresh} onError={setError} onMemories={()=>openSettings('memory')} onLifeSource={openLifeSource}/></div>:page==='settings'?<div className="page-scroll"><SettingsPanel key={boot?.active_persona_id??'loading'} boot={boot} voice={voice} font={font} appearance={appearance} section={settingsSection} onSection={setSettingsSection} mobile={mobile} onRefresh={refresh} onError={setError} onSource={openSource} initialDiary={timelineDiary}/></div>:page==='personas'?<div className="page-scroll"><PersonaManager boot={boot} onSwitch={switchPersona} onRefresh={refresh} onError={setError} editing={editingPersona} onEditCurrent={()=>setEditingPersona(boot?.active_persona_id)} onCloseEditor={()=>setEditingPersona(undefined)} onErased={threads=>{
       setAllMessages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
+      setWaitingNotes(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setImages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setLocalImages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
      }}/></div>:<div className="chat-layout"><section className="chat-main">
     <div className="chat-scenery" aria-hidden="true"/>
+    <ChatScene {...chatScene} compact phone={mobile?{expanded:phoneSceneExpanded,id:phoneSceneId}:undefined}/>
     <div className="message-scroll" ref={scroll} onScroll={()=>{const n=scroll.current;if(n)nearBottom.current=n.scrollHeight-n.scrollTop-n.clientHeight<100;}}>
      {!visible.length&&!loading&&<div className="welcome">{persona?.is_builtin!==false?<Art name="peeking" className="welcome-character" eager/>:<Avatar persona={persona}/>}<h1>和{persona?.name??'DeepSeek娘'}，接着聊</h1><div className="suggestions">{['聊聊今天的小事','一起想一个新点子','今天想学点什么？'].map(s=><button key={s} disabled={!connected} onClick={()=>{setDrafts(old=>({...old,[conversation]:s}));input.current?.focus();}}>{s}<span>↗</span></button>)}</div></div>}
      {loading&&<div className="loading-history" role="status"><Art name="waiting"/>正在读取人格时间线…</div>}
@@ -503,8 +551,17 @@ function App(){
      canSend={canSend} mobile={mobile} voice={voice} recording={!switching}
      generation={active?{started:active.started,elsewhere:active.conversation!==conversation}:undefined}
      onEdit={text=>setDrafts(old=>({...old,[conversation]:text}))} onSend={(imageConsent,videoConsent)=>void send(undefined,imageConsent,videoConsent)}
+     onDefer={deferUntil?()=>{
+      setWaitingNotes(old=>({...old,[conversation]:{text:drafts[conversation],after:deferUntil}}));
+      setDrafts(old=>({...old,[conversation]:''}));
+     }:undefined}
+     waitingNote={waitingNote?{text:waitingNote.text,sendNow:sendWaitingNote,restore:()=>{
+      if(drafts[conversation]?.trim())return;
+      setDrafts(old=>({...old,[conversation]:waitingNote.text}));
+      removeWaitingNote();
+     }}:undefined}
      onGenerateImage={()=>void send(undefined,false,false,undefined,true)} onStop={()=>void stopCurrent()} onConfigure={()=>openSettings('api')} onSettings={()=>openSettings('voice')}/>
-   </section>{!mobile&&<CompanionRail boot={boot} data={currentCompanion}/>}</div>}
+   </section>{!mobile&&<CompanionRail boot={boot} data={currentCompanion} scene={chatScene}/>}</div>}
   </main>
   </div>
   <MobileNav page={page} onSelect={destination=>{if(destination==='more'){setDrawer(v=>!v);return;}navigate(destination);}}/>

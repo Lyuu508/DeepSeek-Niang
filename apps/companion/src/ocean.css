@@ -152,12 +152,6 @@
 .loading-history { display: flex; justify-content: center; align-items: center; gap: .5rem; color: var(--muted); }
 .loading-history .ocean-art { width: 2.7rem; height: 2.5rem; }
 .app .chat-layout .companion-rail { width: clamp(15.3rem, 29vw, 24rem); flex: none; margin: .65rem .85rem .7rem .1rem; border-radius: var(--radius-card); padding: 0; overflow: hidden; }
-.companion-showcase { display: grid; position: relative; min-height: 11rem; overflow: hidden; isolation: isolate; background: linear-gradient(135deg, var(--sky-glow), var(--violet-glow)); }
-.companion-showcase::before { content: ""; position: absolute; z-index: -1; inset: 0; background: url("/branding/ocean/scene-chat.webp") center / cover; opacity: calc(var(--art-tone) * .52); }
-.showcase-portrait { height: clamp(10.6rem, 23vh, 16rem); width: 100%; object-position: 50% 14%; object-fit: contain; }
-.showcase-caption { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; padding: .55rem .7rem; margin: -.7rem .72rem .45rem; z-index: 1; background: var(--glass); border: 1px solid var(--line); border-radius: var(--radius-control); box-shadow: var(--shadow); }
-.showcase-caption h2 { font-size: 1rem; margin: 0; flex: 1; overflow-wrap: anywhere; }
-.showcase-caption .badge { font-size: var(--font-caption); }
 .app .companion-rail .rail-tabs { margin: .3rem .58rem; border-radius: var(--radius-control); padding: .22rem; background: var(--soft); gap: .18rem; }
 .app .companion-rail .rail-tabs button { font-size: var(--font-caption); display: flex; align-items: center; justify-content: center; gap: .38em; }
 .app .companion-rail .rail-tabs button[aria-current] { color: var(--button-on-accent); background: linear-gradient(140deg, var(--button-accent), var(--button-accent-end)); }
@@ -269,7 +263,6 @@
 .persona-notice img { width: 2.4rem; height: 2.4rem; }
 .app button[data-tone=success] { --button-tone: var(--success); color: var(--success); }
 .rail-bond .dimension-label { display: inline-flex; align-items: center; justify-content: flex-start; gap: .35rem; }
-.showcase-custom { display: grid; place-items: center; min-height: 9rem; }
 .app .page-scroll > :is(.settings-content,.video-center) { animation: art-in var(--motion-quick) var(--motion-ease); }
 .mood-line .ocean-art { animation: art-in var(--motion-duration) var(--motion-ease); }
 .app[data-theme=dark] .chat-scenery {
@@ -278,7 +271,6 @@
     url("/branding/ocean/scene-night.webp") top center / 100% auto no-repeat,
     url("/branding/ocean/scene-night.webp") bottom center / cover no-repeat;
 }
-.app[data-theme=dark] .companion-showcase::before { background-image: url("/branding/ocean/scene-night.webp"); opacity: .85; }
 @media (hover: hover) and (pointer: fine) {
   .app :is(.persona-tile,.plugin-card,.settings-card) { transition: box-shadow var(--motion-quick); }
   .app :is(.persona-tile,.plugin-card):hover { box-shadow: var(--shadow), 0 0 0 1px var(--focus); }

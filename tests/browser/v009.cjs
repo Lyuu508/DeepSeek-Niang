@@ -290,7 +290,20 @@ async function exercisePhone() {
   fs.mkdirSync(output, { recursive: true });
   for (const size of sizes) {
     const { page, errors } = await pageFor('android', size);
-    const measured=await measurements(page);
+    let measured=await measurements(page);
+    if (!baseline) {
+      const toggle=button(page,'角色场景');
+      const initiallyExpanded=await toggle.getAttribute('aria-expanded')==='true';
+      if(!initiallyExpanded)await toggle.click();
+      const open=await measurements(page);
+      const minimumMessages=size[1]<=470?120:size[1]*.45;
+      assert(open.message_px>=minimumMessages,`Expanded character scene leaves only ${open.message_px}px for messages at ${size.join('×')}`);
+      assert.equal(open.overflow,false);
+      assert(open.send>=44&&open.nav===53,'Expanded character scene keeps the composer and navigation reachable');
+      await toggle.click();
+      measured=await measurements(page);
+      if(initiallyExpanded)await toggle.click();
+    }
     report.mobile.push(measured);
     if (!baseline) {
       assert.equal(measured.overflow,false);

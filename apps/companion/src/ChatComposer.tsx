@@ -27,6 +27,8 @@ interface Props {
   onRemoveVideo: () => void;
   onEdit: (text: string) => void;
   onSend: (imageConsent: boolean, videoConsent: boolean) => void;
+  onDefer?: () => void;
+  waitingNote?: { text: string; sendNow: () => void; restore: () => void };
   onGenerateImage: () => void;
   onStop: () => void;
   onConfigure: () => void;
@@ -119,6 +121,11 @@ export function ChatComposer(props: Props) {
   }
   const stoppedLabel = generation?.elsewhere ? '停止其他人格的生成' : '停止生成';
   return <div className="composer-area">
+    {props.waitingNote && <div className="deferred-note">
+      <p role="status"><strong>待发留言</strong> · {props.waitingNote.text.slice(0, 60)}{props.waitingNote.text.length > 60 ? '…' : ''}</p>
+      <button type="button" disabled={!props.canSend} onClick={props.waitingNote.sendNow}>立即发送</button>
+      <button type="button" disabled={Boolean(props.draft.trim())} onClick={props.waitingNote.restore}>取回留言</button>
+    </div>}
     <form className="composer" data-tools-expanded={open} onSubmit={event => { event.preventDefault(); submit(); }}
       onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { setOpen(false); setStickers(false); } }}>
       {!props.configured && <button type="button" className="composer-access" onClick={props.onConfigure}><Icon name="key"/>配置 DeepSeek API<Icon name="arrow"/></button>}
@@ -198,6 +205,8 @@ export function ChatComposer(props: Props) {
         </div>
         <div className="composer-toolbar">
           {!mobile && <span className="composer-shortcut">Enter 发送 · Shift+Enter 换行</span>}
+          {props.onDefer && <button type="button" className="defer-message" disabled={reading}
+            title="把文字留在当前窗口，活动结束后自动发送" onClick={props.onDefer}>忙完再发</button>}
           {generation
             ? <button type="button" className="stop-button" aria-label={stoppedLabel} disabled={!generation.started} onClick={props.onStop}>
               <Icon name="stop"/>

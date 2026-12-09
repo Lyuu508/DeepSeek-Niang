@@ -76,11 +76,7 @@
 .message-attachment img { display: block; max-width: min(100%, 19rem); max-height: 13rem; object-fit: contain; border-radius: 12px; }
 .app .message-attachment .image-close { border: 0; padding: 0; background: transparent; }
 
-.app .companion-showcase::before { opacity: calc(var(--art-tone) * .8); background-position: center 29%; }
-.app .showcase-portrait { width: 100%; height: clamp(10.8rem, 27vh, 19rem); padding: .28rem .22rem 0; object-position: center bottom; }
-.app .showcase-caption { display: grid; gap: .42rem; padding: .55rem .72rem; margin: -.4rem .6rem .25rem; box-shadow: var(--card-shadow); }
-.showcase-title, .affection-line { display: flex; align-items: center; gap: .46rem; }
-.showcase-title h2 { min-width: 0; font-size: 1.12rem; }
+.affection-line { display: flex; align-items: center; gap: .46rem; }
 .level-tag, .mood-pill { border-radius: 999px; padding: .17rem .52rem; white-space: nowrap; background: color-mix(in srgb,var(--surface) 72%,#eba7ca); color: var(--text); font-size: .75rem; }
 .affection-line { font-size: .77rem; color: var(--text); }
 .affection-line > span { display: inline-flex; align-items: center; gap: .36rem; white-space: nowrap; }
@@ -367,7 +363,6 @@
 .diary-filters > label { margin-block: .25rem; }
 .diary-more-filters { margin-block: .25rem; }
 
-.app .companion-rail .companion-showcase { max-height: 23rem; flex: none; }
 
 .app .companion-overview { padding: .95rem; display: grid; gap: .65rem; }
 .app .companion-overview h2 { margin: 0; font-size: 1.18em; overflow-wrap: anywhere; }

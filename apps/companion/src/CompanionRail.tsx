@@ -1,28 +1,21 @@
 import type { Bootstrap, CompanionSnapshot } from '@deepseek/contracts';
-import { Art, Icon } from './OceanDesign';
-import { Avatar } from './Avatar';
+import { Icon } from './OceanDesign';
 import { BondDimensions, MoodDisplay } from './RelationshipDisplay';
 import { rhythmLabel } from './RhythmCard';
+import { ChatScene, type ChatSceneProps } from './LivingScene';
 
-export function CompanionRail({boot, data}: {boot: Bootstrap | null; data: CompanionSnapshot | null}) {
+export function CompanionRail({boot, data, scene}: {boot: Bootstrap | null; data: CompanionSnapshot | null; scene: ChatSceneProps}) {
   const persona = boot?.personas.find(item => item.id === boot.active_persona_id);
   const affection = data?.relationship.affection;
   const mood = data?.mood;
   const moodStarted = mood?.started_at_ms == null ? undefined : new Date(mood.started_at_ms);
   const life = data?.life;
   const rhythm = life?.rhythm;
-  const activity = rhythm?.phase === 'sleeping'
-    ? '虚拟睡眠'
-    : life?.host_online && life.current?.state === 'running'
-      ? life.current.label
-      : life?.host_online ? '空闲' : '等待状态更新';
+  const activity = scene.view.status === '最近生活记录' && !scene.view.focus
+    ? `${scene.view.activity} · 最近记录` : scene.view.activity;
 
   return <section className="companion-panel companion-rail" aria-label="当前人格资料" tabIndex={0}>
-    <div className="companion-showcase">
-      {persona?.is_builtin !== false
-        ? <Art name="portrait-half" className="showcase-portrait" eager/>
-        : <div className="showcase-custom"><Avatar persona={persona}/></div>}
-    </div>
+    <ChatScene {...scene}/>
     <div className="companion-overview">
       <h2>{persona?.name ?? 'DeepSeek娘'}</h2>
       <div className="affection-line">

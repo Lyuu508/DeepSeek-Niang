@@ -1,5 +1,6 @@
 import type {LifeSnapshot, VirtualRhythm} from '@deepseek/contracts';
 import {Icon} from './OceanDesign';
+import {sceneLight} from './living-scene';
 
 export function lifeDuration(ms:number|null|undefined):string {
  if(ms==null)return '尚无记录';
@@ -29,8 +30,7 @@ export function RhythmCard({life,compact=false,scene=false}:{life:LifeSnapshot;c
  if(!rhythm)return null;
  const {time,active_sleep:sleep}=rhythm;
  const date=(value:number|null|undefined)=>lifeTime(value,time.zone,time.utc_offset_minutes);
- const period=time.local_minute<360||time.local_minute>=1260?'night':time.local_minute>=1020?'evening':'day';
- return <section className={compact?'rhythm-card rhythm-compact':'settings-card rhythm-card'} data-scene={scene?period:undefined} aria-label="虚拟生物钟">
+ return <section className={compact?'rhythm-card rhythm-compact':'settings-card rhythm-card'} data-scene={scene?sceneLight(time):undefined} aria-label="虚拟生物钟">
   <header className="rhythm-header">
    <span className="rhythm-icon"><Icon name={sleep?'moon':'sun'}/></span>
    <div>

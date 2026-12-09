@@ -1,0 +1,207 @@
+.life-scene-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  aspect-ratio: 3 / 2;
+  background: linear-gradient(145deg, #a1c6ef, #e3def2);
+  --character-width: 36%;
+  --character-left: 59%;
+  --character-bottom: -4%;
+  --scene-look-x: 0;
+  --scene-look-y: 0;
+}
+.life-scene-room, .life-scene-room img, .life-scene-room::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.life-scene-room img { display: block; object-fit: cover; object-position: 50% 49%; }
+.life-scene-room .life-room-night { opacity: 0; }
+.life-scene-room::after { content: ""; background: linear-gradient(115deg, #ffb67d28, #bc6ec43d); opacity: 0; }
+[data-light=night] .life-room-night, [data-light=evening] .life-scene-room::after { opacity: 1; }
+[data-light=evening] .life-room-day { filter: saturate(.86) brightness(.93); }
+.life-scene-stage[data-location=middle] { --character-left: 50%; --character-width: 53%; --character-bottom: -10%; }
+.life-scene-stage[data-location=desk] { --character-left: 20%; --character-width: 25%; --character-bottom: 35%; }
+.life-scene-stage[data-location=bed] { --character-left: 84%; --character-width: 27%; --character-bottom: 35%; }
+.life-scene-character {
+  position: absolute;
+  left: var(--character-left);
+  bottom: var(--character-bottom);
+  width: var(--character-width);
+  transform: translateX(-50%);
+  filter: drop-shadow(0 .28rem .24rem #1425443d);
+  pointer-events: none;
+}
+.life-scene-pose { transform-origin: 50% 93%; }
+.life-scene-pose > .ocean-art { display: block; width: 100%; height: auto; }
+.life-scene-pose > .avatar { width: 56%; height: auto; aspect-ratio: 1; margin: 0 auto 15%; border: 2px solid #ffffffb8; box-shadow: var(--shadow); }
+.scene-puppet { position: relative; aspect-ratio: 694 / 616; }
+.scene-puppet img, .scene-puppet-head { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scene-puppet-head { display: none; transform-origin: 43% 44%; }
+@supports (mask-image: linear-gradient(black, transparent)) {
+  .scene-puppet-body { mask-image: linear-gradient(transparent 40%, black 46%); }
+  .scene-puppet-head { display: block; mask-image: linear-gradient(black 43%, transparent 48%); }
+}
+
+.scene-eyelid, .scene-mouth { position: absolute; opacity: 0; }
+.scene-eyelid {
+  height: 5.8%;
+  width: 7.5%;
+  border-radius: 58% 52% 42% 49%;
+  background: linear-gradient(#e6afa4 8%, #f9d6c9 56%, #ffddcc 73%);
+  box-shadow: inset 0 -.08rem #493051;
+  transform-origin: 50% 53%;
+}
+.scene-eye-left { left: 33.7%; top: 29.9%; transform: rotate(-5deg); }
+.scene-eye-right { left: 43.4%; top: 28.2%; transform: rotate(-13deg); }
+.scene-mouth {
+  left: 41.1%;
+  top: 38.35%;
+  width: 3.75%;
+  height: 2.65%;
+  border: 1px solid #a96878;
+  border-radius: 45% 45% 56% 56%;
+  background: linear-gradient(#824354 35%, #df8d99 75%);
+  transform-origin: center 30%;
+}
+
+.life-scene-stage[data-motion=on] .life-room-night,
+.life-scene-stage[data-motion=on] .life-scene-room::after { transition: opacity .75s ease; }
+.life-scene-stage[data-motion=on] .life-scene-character { transition: left .65s var(--motion-ease), bottom .65s var(--motion-ease), width .65s var(--motion-ease); }
+.life-scene-stage[data-motion=on] .life-scene-pose { animation: scene-breathe 5.5s ease-in-out infinite; }
+.life-scene-stage[data-motion=on][data-location=bed] .life-scene-pose { animation-duration: 7s; }
+.life-scene-stage[data-motion=on] .scene-puppet-head {
+  transform: translate(calc(3px * var(--scene-look-x)), calc(2px * var(--scene-look-y))) rotate(calc(2.8deg * var(--scene-look-x)));
+  transition: transform .3s var(--motion-ease);
+}
+.life-scene-stage[data-motion=on] .scene-eyelid { animation: scene-blink 6.8s linear infinite; }
+.life-scene-stage[data-motion=on][data-focus=speaking] .scene-mouth { animation: scene-talk .72s ease-in-out infinite; }
+@keyframes scene-breathe {
+  0%, 100% { transform: translateY(0) rotate(-.35deg); }
+  50% { transform: translateY(-.16rem) scaleY(1.012) rotate(.25deg); }
+}
+@keyframes scene-blink {
+  0%, 54%, 57%, 59%, 92%, 95%, 100% { opacity: 0; }
+  55%, 56%, 93%, 94% { opacity: 1; }
+}
+@keyframes scene-talk {
+  0%, 100% { opacity: 0; transform: scaleY(.15); }
+  13%, 37% { opacity: 1; transform: scaleY(.85); }
+  24%, 52% { opacity: 1; transform: scaleY(.36); }
+  68% { opacity: 1; transform: scaleY(.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .life-scene-stage[data-motion=on] *, .life-scene-stage[data-motion=on] *::after { animation: none; transition: none; }
+  .life-scene-stage[data-motion=on] .scene-puppet-head { transform: none; }
+}
+
+.chat-character-scene { min-width: 0; }
+.chat-character-scene .life-scene-stage { min-height: 10.4rem; aspect-ratio: 1.7; }
+.chat-character-scene .life-scene-stage[data-location=window] { --character-width: 49%; --character-bottom: -14%; }
+.chat-character-scene .life-scene-stage[data-location=middle] { --character-width: 55%; --character-bottom: -16%; }
+.chat-character-scene .life-scene-stage[data-location=desk] { --character-width: 28%; --character-bottom: 24%; }
+.chat-character-scene .life-scene-stage[data-location=bed] { --character-width: 28%; --character-bottom: 23%; }
+.app[data-platform] .life-scene-stage .chat-scene-open {
+  position: absolute;
+  bottom: .62rem;
+  right: .62rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  min-height: 2rem;
+  padding: .25rem .53rem;
+  background: var(--glass);
+  color: var(--text);
+  font-size: var(--font-caption);
+}
+.chat-scene-open svg { width: 1.05rem; height: 1.05rem; }
+.app[data-platform] .life-scene-stage .scene-reply {
+  position: absolute;
+  top: .72rem;
+  right: .65rem;
+  max-width: 48%;
+  min-width: 2.68rem;
+  margin: 0;
+  padding: .57rem .66rem;
+  border: 1px solid var(--line);
+  border-radius: .85rem;
+  color: var(--text);
+  background: var(--glass);
+  box-shadow: var(--shadow);
+  text-align: start;
+  font-size: .82rem;
+  line-height: 1.46;
+  z-index: 1;
+}
+.scene-reply::after {
+  content: "";
+  position: absolute;
+  bottom: -.28rem;
+  left: .85rem;
+  width: .51rem;
+  height: .51rem;
+  background: var(--glass);
+  border-inline-end: 1px solid var(--line);
+  border-block-end: 1px solid var(--line);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.scene-reply > span:not(.typing) {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.scene-reply .typing { display: flex; min-height: .9rem; align-items: center; }
+.chat-character-compact { flex: none; margin: .43rem .6rem 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--glass); }
+@media (min-width: 1000px) {
+  .app[data-platform=desktop] .chat-character-compact { display: none; }
+}
+@container main-pane (max-width: 680px) {
+  .app[data-platform=desktop] .chat-character-compact { display: block; }
+}
+.chat-scene-toolbar { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: .45rem; min-height: 2.15rem; padding: .18rem .34rem; }
+.chat-scene-toolbar > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--font-caption); }
+.app .chat-scene-toolbar button { display: inline-flex; align-items: center; gap: .25rem; min-height: 2rem; padding: .15rem .37rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface); color: var(--blue); font-size: var(--font-caption); }
+.chat-scene-toolbar svg { width: 1rem; height: 1rem; }
+.chat-character-compact .life-scene-stage { min-height: 0; height: clamp(6.2rem, 34vw, 8.7rem); aspect-ratio: auto; }
+.chat-character-compact .life-scene-stage[data-location=window] { --character-width: min(41%, 9rem); --character-bottom: -17%; }
+.chat-character-compact .life-scene-stage[data-location=middle] { --character-width: min(48%, 10rem); --character-bottom: -25%; }
+.chat-character-compact .life-scene-stage[data-location=desk] { --character-width: min(24%, 6rem); --character-bottom: 24%; }
+.chat-character-compact .life-scene-stage[data-location=bed] { --character-width: min(24%, 6rem); --character-bottom: 23%; }
+.chat-scene-activity { position: absolute; top: .4rem; left: .45rem; max-width: 42%; padding: .22rem .43rem; background: var(--glass); color: var(--text); border-radius: .48rem; font-size: var(--font-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app[data-platform=android] .chat-character-compact .chat-scene-open { right: auto; left: .45rem; bottom: .4rem; }
+.app[data-ime=true] .chat-character-compact .life-scene-stage[data-focus] { height: 5.6rem; --character-width: min(35%, 6.3rem); }
+@media (orientation: landscape) and (max-height: 470px) {
+  .chat-character-compact .life-scene-stage { height: min(4.9rem, 21vh); }
+  .chat-character-compact .life-scene-stage[data-location=middle] { --character-width: min(35%, 6.3rem); }
+}
+
+.app .living-scene-card {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr);
+  overflow: hidden;
+  gap: 0;
+  padding: 0;
+}
+.living-scene-information { display: grid; align-content: center; gap: 1.1rem; min-width: 0; padding: clamp(.85rem, 3vw, 1.65rem); }
+.living-scene-information h1 { display: flex; align-items: center; gap: .55rem; margin: 0; color: var(--blue); font-size: var(--font-display); }
+.living-scene-information h1 svg { width: 1.45rem; height: 1.45rem; }
+.scene-current { display: grid; gap: .32rem; }
+.scene-current > span, .scene-current > p { margin: 0; color: var(--muted); font-size: .83rem; }
+.scene-current strong { font-size: 1.15rem; overflow-wrap: anywhere; }
+.scene-options { display: grid; gap: .45rem; border-top: 1px solid var(--line); padding-top: .75rem; }
+.app .scene-options .check-row { margin: 0; }
+@media (max-width: 810px) {
+  .app .living-scene-card { grid-template-columns: minmax(0, 1fr); }
+  .living-scene-information { gap: .75rem; }
+  .scene-options { display: flex; flex-wrap: wrap; gap: .45rem 1rem; }
+}
+
+.app .deferred-note { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0 .32rem .4rem; padding: .43rem .55rem; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--soft); }
+.deferred-note p { flex: 1 1 10rem; min-width: 0; margin: 0; font-size: var(--font-caption); overflow-wrap: anywhere; }
+.deferred-note button, .composer-toolbar .defer-message { padding: .35rem .55rem; font-size: var(--font-caption); }

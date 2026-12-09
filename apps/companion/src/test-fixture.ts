@@ -22,7 +22,11 @@ function end(error=false,stopped=false){
  const count=usage[job.persona];count.requests++;if(!error&&!stopped){count.measured_requests++;count.prompt_tokens+=12;count.completion_tokens+=18;}
  job.callback({type:'finished',request_id:job.request,conversation_id:job.persona,message:{...job.message},usage:!error&&!stopped?{prompt_tokens:12,completion_tokens:18,total_tokens:30}:null,error:error?{code:'NETWORK_ERROR',message:'模拟测试：网络连接失败。',retryable:true}:null});
 }
-const rhythmScenario=new URLSearchParams(location.search).get('scenario')==='rhythm';
+const scenario=new URLSearchParams(location.search).get('scenario');
+const rhythmScenario=scenario==='rhythm';
+const studyScene=scenario==='scene-study';
+const nightScene=scenario==='scene-night';
+const scenarioOpenedAt=Date.now();
 const sampleTime=Date.parse('2026-12-02T09:00:00+08:00');
 const sampleDay=Math.floor(Date.parse('2026-12-02T00:00:00Z')/86400000);
 function fixtureDiary(day:number):LifeDiary {
@@ -34,6 +38,16 @@ function fixtureDiary(day:number):LifeDiary {
   chats:[],moods:[],generator:'UI fixture',api_requests:0};
 }
 function fixtureRhythm():LifeSnapshot['rhythm'] {
+ if(studyScene||nightScene){
+  const time={utc_ms:studyScene?sampleTime:Date.parse('2026-12-02T22:35:00+08:00'),local_date:'2026-12-02',
+   local_time:studyScene?'09:00:00':'22:35:00',weekday:'Wed',day_period:studyScene?'上午':'晚上',
+   local_minute:studyScene?540:1355,day:sampleDay,yesterday:'2026-12-01',tomorrow:'2026-12-03',zone:'Asia/Shanghai',utc_offset_minutes:480};
+  if(!nightScene)return {time,phase:'awake',energy:64,fatigue:36,drowsiness:22,history:[]};
+  const sleep={id:'fixture-scene-sleep',kind:'night' as const,started_at_ms:time.utc_ms-900000,
+   expected_end_at_ms:time.utc_ms+27900000,ended_at_ms:null,recorded_at_ms:time.utc_ms-900000,
+   end_reason:null,chat_interruption_at_ms:null};
+  return {time,phase:'sleeping',energy:64,fatigue:36,drowsiness:22,active_sleep:sleep,slept_ms:900000,history:[sleep]};
+ }
  if(!rhythmScenario)return undefined;
  const sleep={id:'fixture-sleep',kind:'night' as const,started_at_ms:sampleTime-16_500_000,
   expected_end_at_ms:sampleTime+15_000_000,ended_at_ms:null,recorded_at_ms:sampleTime-16_500_000,
@@ -43,12 +57,25 @@ function fixtureRhythm():LifeSnapshot['rhythm'] {
   zone:'Asia/Shanghai',utc_offset_minutes:480},phase:'sleeping',energy:64,fatigue:36,drowsiness:22,
   active_sleep:sleep,slept_ms:16_500_000,last_sleep_started_at_ms:sleep.started_at_ms,history:[sleep]};
 }
+function fixtureLife(id:string):LifeSnapshot {
+ const reading=Date.now()-scenarioOpenedAt>=120000;
+ const activity=studyScene&&companionPreferences(id).life_enabled?{
+  id:reading?'fixture-read':'fixture-study',kind:reading?'read':'study',label:reading?'虚拟阅读':'虚拟学习',
+  state:'running',started_at_ms:sampleTime+(reading?120000:0),scheduled_end_at_ms:sampleTime+(reading?1020000:120000),
+  updated_at_ms:sampleTime,execution_kind:'virtual' as const,
+ }:null;
+ return {rhythm:fixtureRhythm(),diary:rhythmScenario?fixtureDiary(sampleDay):undefined,
+  can_control:!window.matchMedia('(pointer:coarse)').matches,plans:plans[id]??[],
+  host_device_id:studyScene||nightScene?'fixture-host':null,heartbeat_at_ms:studyScene||nightScene?sampleTime:null,host_online:studyScene||nightScene,
+  current:activity,
+  next_activity:null,today_events:[],proactive_messages:[],day_start_ms:0,execution_kind:'virtual',external_media_executed:false};
+}
 export const fixtureApi:RuntimeAPI={
  createLifePlan:async(id,input)=>{owned(id);const key=crypto.randomUUID();(plans[id]??=[]).push({id:key,name:input.name,state:"active",next_step:0,steps:input.steps,next_due_at_ms:Date.now()});return key;},
  controlLifeTask:async id=>{owned(id);},
  lifeDiary:async(id,day)=>{owned(id);return fixtureDiary(day);},
  shareReceipt:async id=>{owned(id);},claimNotification:async()=>false,
- companion:async id=>{owned(id);const zero={requests:0,measured_requests:0,unknown_requests:0,prompt_tokens:0,completion_tokens:0};return structuredClone({persona_id:id,preferences:companionPreferences(id),relationship:{familiarity:5000,trust:10000,affection:10000,intimacy:0,comfort:30000,stage:'初识',rule_version:2,applied_events:0,distinct_days:0,history:[]},mood:{kind:'calm',label:'平静',intensity_milli:200,source:'UI 模拟夹具',started_at_ms:null,expires_at_ms:null},memories:memories[id].map(m=>managed[m.id]??{id:m.id,text:m.text,version:m.version_lamport,revision:m.id,source_excerpt:null,kind:'semantic',importance_milli:500,pinned:false,api_allowed:false,owner_locked:true,source_kind:'legacy',source_message_id:null,created_at_ms:null,updated_at_ms:null}),memory_candidates:[],life:{rhythm:fixtureRhythm(),diary:rhythmScenario?fixtureDiary(sampleDay):undefined,can_control:!window.matchMedia("(pointer:coarse)").matches,plans:plans[id]??[],host_device_id:null,heartbeat_at_ms:null,host_online:false,current:null,next_activity:null,today_events:[],proactive_messages:[],day_start_ms:0,execution_kind:'virtual',external_media_executed:false},daily_usage:{day_start_ms:0,timezone_offset_minutes:480,by_purpose:{chat:{...zero,...usage[id],unknown_requests:usage[id].requests-usage[id].measured_requests},memory:{...zero},life:{...zero}},memory_and_life_provider:'UI fixture'}} satisfies CompanionSnapshot);},
+ companion:async id=>{owned(id);const zero={requests:0,measured_requests:0,unknown_requests:0,prompt_tokens:0,completion_tokens:0};return structuredClone({persona_id:id,preferences:companionPreferences(id),relationship:{familiarity:5000,trust:10000,affection:10000,intimacy:0,comfort:30000,stage:'初识',rule_version:2,applied_events:0,distinct_days:0,history:[]},mood:{kind:'calm',label:'平静',intensity_milli:200,source:'UI 模拟夹具',started_at_ms:null,expires_at_ms:null},memories:memories[id].map(m=>managed[m.id]??{id:m.id,text:m.text,version:m.version_lamport,revision:m.id,source_excerpt:null,kind:'semantic',importance_milli:500,pinned:false,api_allowed:false,owner_locked:true,source_kind:'legacy',source_message_id:null,created_at_ms:null,updated_at_ms:null}),memory_candidates:[],life:fixtureLife(id),daily_usage:{day_start_ms:0,timezone_offset_minutes:480,by_purpose:{chat:{...zero,...usage[id],unknown_requests:usage[id].requests-usage[id].measured_requests},memory:{...zero},life:{...zero}},memory_and_life_provider:'UI fixture'}} satisfies CompanionSnapshot);},
  saveCompanionPreferences:async(id,value)=>{owned(id);preferences[id]=structuredClone(value);},
  editMemory:async(id,edit)=>{
   owned(id);
