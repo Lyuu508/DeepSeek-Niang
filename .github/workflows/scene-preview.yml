@@ -99,14 +99,14 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               output.write(f"artifact={item['id']}\n")
           PY
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ steps.tests.outputs.artifact }}
           run-id: ${{ inputs.ci_run_id }}
           github-token: ${{ github.token }}
           path: artifacts/automated-test-reports-preview
           merge-multiple: true
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: '*-package-*'
           path: artifacts
