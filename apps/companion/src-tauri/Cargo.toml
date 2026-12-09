@@ -24,7 +24,7 @@ companion-update = { path = "../../../crates/companion-update" }
 tauri-plugin-companion-keystore = { path = "../../../plugins/companion-keystore" }
 uuid = { version = "=1.29.2", features = ["v4"] }
 
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 serde = { version = "=1.0.229", features = ["derive"] }
 companion-sync = { path = "../../../crates/companion-sync" }
 

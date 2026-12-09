@@ -2,20 +2,19 @@ import type { Bootstrap, CompanionSnapshot } from '@deepseek/contracts';
 import { Icon } from './OceanDesign';
 import { BondDimensions, MoodDisplay } from './RelationshipDisplay';
 import { rhythmLabel } from './RhythmCard';
-import { ChatScene, type ChatSceneProps } from './LivingScene';
+import type { SceneView } from './living-scene';
 
-export function CompanionRail({boot, data, scene}: {boot: Bootstrap | null; data: CompanionSnapshot | null; scene: ChatSceneProps}) {
+export function CompanionRail({boot, data, scene}: {boot: Bootstrap | null; data: CompanionSnapshot | null; scene: SceneView}) {
   const persona = boot?.personas.find(item => item.id === boot.active_persona_id);
   const affection = data?.relationship.affection;
   const mood = data?.mood;
   const moodStarted = mood?.started_at_ms == null ? undefined : new Date(mood.started_at_ms);
   const life = data?.life;
   const rhythm = life?.rhythm;
-  const activity = scene.view.status === '最近生活记录' && !scene.view.focus
-    ? `${scene.view.activity} · 最近记录` : scene.view.activity;
+  const activity = scene.status === '最近生活记录' && !scene.focus
+    ? `${scene.activity} · 最近记录` : scene.activity;
 
   return <section className="companion-panel companion-rail" aria-label="当前人格资料" tabIndex={0}>
-    <ChatScene {...scene}/>
     <div className="companion-overview">
       <h2>{persona?.name ?? 'DeepSeek娘'}</h2>
       <div className="affection-line">

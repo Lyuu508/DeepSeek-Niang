@@ -138,7 +138,7 @@ async function pageFor(platform, [width, height], unconfigured = false) {
     };
   }, { platform, unconfigured });
   await page.goto(base);
-  if (unconfigured) await page.getByRole('heading', { name: '和DeepSeek娘，接着聊' }).waitFor();
+  if (unconfigured) await page.locator('.composer-access').waitFor();
   else await page.getByText('今天在海边散步，风很舒服。', { exact: true }).waitFor();
   return { page, errors };
 }

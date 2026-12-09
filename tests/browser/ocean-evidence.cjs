@@ -127,7 +127,8 @@ async function exerciseOcean(pageFor, shot, button) {
     await button(page,'再想想').click();
     if (!mobile) {
       await go('chat','聊天');
-      await page.getByRole('region',{name:'当前人格资料'}).locator('.life-scene-character img').first().waitFor();
+      await page.locator('.chat-main .life-scene-character img').first().waitFor();
+      assert.equal(await page.getByRole('region',{name:'当前人格资料'}).locator('.life-scene-stage').count(),0);
       await capture(page,'desktop-character-status');
     }
     const broken = await page.locator('img[src*="/branding/ocean/"]').evaluateAll(images => images.filter(img=>img.complete&&img.naturalWidth===0).map(img=>img.src));

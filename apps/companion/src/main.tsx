@@ -200,6 +200,7 @@ function App(){
  const font=useFontScale(boot?.font_scale,scroll,e=>setError(failure(e)));
  const settings=boot?.settings??previewSettings;
  const persona=boot?.personas.find(p=>p.id===boot.active_persona_id);
+ const hasCharacterRoom=persona?.is_builtin??(runtimeMode==='preview');
  const conversation=persona?.main_conversation_id??'';
  const currentThread=useRef(conversation);
  currentThread.current=conversation;
@@ -412,7 +413,7 @@ function App(){
  const sceneMessage=replying?rows.filter(row=>row.role==='assistant'&&row.selected&&!terminal(row)).at(-1):recentReply;
  const reply=sceneMessage?{id:sceneMessage.id,text:messageParts('assistant',sceneMessage.content).at(-1)?.trim().slice(0,360)??''}:undefined;
  const waitingNote=waitingNotes[conversation];
- const deferUntil=canSend&&!waitingNote&&!burst.current&&drafts[conversation]?.trim()&&!images[conversation]?.length
+ const deferUntil=hasCharacterRoom&&canSend&&!waitingNote&&!burst.current&&drafts[conversation]?.trim()&&!images[conversation]?.length
   &&videoDraft?.persona!==persona?.id&&currentCompanion?.life?.host_online?scene.busyUntil:null;
  function removeWaitingNote(){
   setWaitingNotes(old=>Object.fromEntries(Object.entries(old).filter(([id])=>id!==conversation)));
@@ -451,7 +452,7 @@ function App(){
   try{await native.collectSharedMemory(persona.id,id);setCollected(id);await refresh();}
   catch(e){setError(failure(e));}
  }
- const chatScene={view:scene,persona,motion:sceneAppearance.motion,reply,onOpenReply:openSource,onOpenRoom:()=>navigate('companion')};
+ const chatScene={view:scene,motion:sceneAppearance.motion,reply,onOpenReply:openSource,onOpenRoom:()=>navigate('companion')};
  return <div className="app" data-theme={dark?'dark':'light'} data-palette={appearance.value.palette} data-platform={mobile?'android':'desktop'} data-page={page} data-ime={imeOpen}>
   <header>
    <button className="menu-toggle" aria-label="打开侧栏" aria-expanded={drawer} onClick={()=>setDrawer(true)}>
@@ -462,7 +463,7 @@ function App(){
    <div className="header-actions">
     {runtimeMode==='native'&&boot?.platform==='windows'&&<button className="desktop-pet-entry" onClick={()=>openSettings('pet')}><Icon name="pet"/>桌宠</button>}
     <span className={`connection-badge ${boot?.key_status.configured?'ready':''}`}><i/>{boot?.key_status.configured?'密钥已配置':'待配置密钥'}</span>
-    {mobile&&page==='chat'&&<button type="button" className="icon-button" aria-label="角色场景" aria-expanded={phoneSceneExpanded}
+    {mobile&&page==='chat'&&hasCharacterRoom&&<button type="button" className="icon-button" aria-label="角色场景" aria-expanded={phoneSceneExpanded}
      aria-controls={phoneSceneId} onClick={()=>{if(imeOpen&&!phoneSceneExpanded){input.current?.blur();setPhoneSceneOpen(true);}else setPhoneSceneOpen(open=>!open);}}>
      <Icon name="persona"/>
     </button>}
@@ -503,11 +504,11 @@ function App(){
       setWaitingNotes(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setImages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setLocalImages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
-     }}/></div>:<div className="chat-layout"><section className="chat-main">
+     }}/></div>:<div className="chat-layout"><section className="chat-main" data-character-room={hasCharacterRoom} data-empty={visible.length===0}>
     <div className="chat-scenery" aria-hidden="true"/>
-    <ChatScene {...chatScene} compact phone={mobile?{expanded:phoneSceneExpanded,id:phoneSceneId}:undefined}/>
+    {hasCharacterRoom&&<ChatScene {...chatScene} phone={mobile?{expanded:phoneSceneExpanded,id:phoneSceneId}:undefined}/>}
     <div className="message-scroll" ref={scroll} onScroll={()=>{const n=scroll.current;if(n)nearBottom.current=n.scrollHeight-n.scrollTop-n.clientHeight<100;}}>
-     {!visible.length&&!loading&&<div className="welcome">{persona?.is_builtin!==false?<Art name="peeking" className="welcome-character" eager/>:<Avatar persona={persona}/>}<h1>和{persona?.name??'DeepSeek娘'}，接着聊</h1><div className="suggestions">{['聊聊今天的小事','一起想一个新点子','今天想学点什么？'].map(s=><button key={s} disabled={!connected} onClick={()=>{setDrafts(old=>({...old,[conversation]:s}));input.current?.focus();}}>{s}<span>↗</span></button>)}</div></div>}
+     {!visible.length&&!loading&&<div className="welcome">{(!hasCharacterRoom||mobile)&&<>{hasCharacterRoom?<Art name="peeking" className="welcome-character" eager/>:<Avatar persona={persona}/>}<h1>和{persona?.name??'DeepSeek娘'}，接着聊</h1></>}<div className="suggestions">{['聊聊今天的小事','一起想一个新点子','今天想学点什么？'].map(s=><button key={s} disabled={!connected} onClick={()=>{setDrafts(old=>({...old,[conversation]:s}));input.current?.focus();}}>{s}<span>↗</span></button>)}</div></div>}
      {loading&&<div className="loading-history" role="status"><Art name="waiting"/>正在读取人格时间线…</div>}
      <div className="messages" aria-label="永久聊天时间线">{visible.flatMap(message=>{
       const parts=messageParts(message.role,message.content);
@@ -561,7 +562,7 @@ function App(){
       removeWaitingNote();
      }}:undefined}
      onGenerateImage={()=>void send(undefined,false,false,undefined,true)} onStop={()=>void stopCurrent()} onConfigure={()=>openSettings('api')} onSettings={()=>openSettings('voice')}/>
-   </section>{!mobile&&<CompanionRail boot={boot} data={currentCompanion} scene={chatScene}/>}</div>}
+   </section>{!mobile&&<CompanionRail boot={boot} data={currentCompanion} scene={scene}/>}</div>}
   </main>
   </div>
   <MobileNav page={page} onSelect={destination=>{if(destination==='more'){setDrawer(v=>!v);return;}navigate(destination);}}/>

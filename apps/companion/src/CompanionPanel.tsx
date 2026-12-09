@@ -1,4 +1,5 @@
 import {LifePanel} from './LifePanel';
+import {PageHeader} from './OceanDesign';
 import {RhythmCard} from './RhythmCard';
 import {LivingSceneCard,type SceneAppearance} from './LivingScene';
 import type {SceneView} from './living-scene';
@@ -24,7 +25,9 @@ export function CompanionPanel({data,persona,scene,appearance,onRefresh,onError,
  if(!data||!preferences)return <div className="settings-content"><h1>关系与日常</h1><p>{nativeAvailable?'正在读取当前人格的记录…':'请使用原生客户端查看持久记录。'}</p></div>;
  const {relationship:bond,mood,life,daily_usage:usage}=data;
  return <div className="settings-content companion-content">
-  <LivingSceneCard view={scene} persona={persona} appearance={appearance}/>
+  {persona?.is_builtin===false
+   ? <PageHeader title="关系与日常" description="查看关系、情绪和虚拟日常，调整陪伴偏好。" icon="bond"/>
+   : <LivingSceneCard view={scene} appearance={appearance}/>}
   {runtimeMode==='mock'&&<p className="notice">以下是 UI 夹具，未验证真实情绪、SQLite、调度或模型回复。</p>}
   {notice&&<p className="notice" role="status">{notice}</p>}
   {data.worker?.error_code&&<p className="notice inline-error" role="status">有一部分记忆或日常处理尚待重试，原聊天已保留。请稍后刷新检查。</p>}

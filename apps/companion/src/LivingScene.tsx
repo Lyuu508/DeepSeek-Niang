@@ -1,6 +1,4 @@
-import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import type { Persona } from '@deepseek/contracts';
-import { Avatar } from './Avatar';
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Art, Icon, artUrl } from './OceanDesign';
 import type { SceneView } from './living-scene';
 import './living-scene.css';
@@ -40,8 +38,8 @@ function Portrait() {
   </div>;
 }
 
-export function SceneStage({ view, persona, motion, children }: {
-  view: SceneView; persona?: Persona; motion: boolean; children?: ReactNode;
+function SceneStage({ view, motion, children }: {
+  view: SceneView; motion: boolean; children?: ReactNode;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [onscreen, setOnscreen] = useState(false);
@@ -79,8 +77,7 @@ export function SceneStage({ view, persona, motion, children }: {
     </div>
     <div className="life-scene-character">
       <div className="life-scene-pose" key={view.pose}>
-        {persona?.is_builtin === false ? <Avatar persona={persona}/> :
-          view.pose === 'portrait-half' ? <Portrait/> : <Art name={view.pose} eager/>}
+        {view.pose === 'portrait-half' ? <Portrait/> : <Art name={view.pose} eager/>}
       </div>
     </div>
     {children}
@@ -91,48 +88,35 @@ interface SceneReply { id: string; text: string }
 
 export interface ChatSceneProps {
   view: SceneView;
-  persona?: Persona;
   motion: boolean;
   reply: SceneReply | undefined;
   onOpenReply: (id: string) => void;
   onOpenRoom: () => void;
 }
 
-export function ChatScene({ view, persona, motion, reply, onOpenReply, onOpenRoom, compact = false, phone }: ChatSceneProps & {
-  compact?: boolean;
+export function ChatScene({ view, motion, reply, onOpenReply, onOpenRoom, phone }: ChatSceneProps & {
   phone?: { expanded: boolean; id: string };
 }) {
-  const [expanded, setExpanded] = useState(true);
-  const id = useId();
-  return <section className={`chat-character-scene${compact ? ' chat-character-compact' : ''}`}
+  return <section className={`chat-character-scene ${phone ? 'chat-character-compact' : 'chat-character-main'}`}
     aria-label="聊天角色场景" hidden={phone ? !phone.expanded : undefined} id={phone?.id}>
-    {compact && !phone && <div className="chat-scene-toolbar">
-      <button type="button" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(value => !value)}>
-        <Icon name="persona"/>角色
+    <SceneStage view={view} motion={motion}>
+      <button type="button" className="chat-scene-open" onClick={onOpenRoom} aria-label={phone ? '打开生活场景' : undefined}>
+        <Icon name="sofa"/>{!phone && '生活场景'}
       </button>
-      <span>{view.activity}{view.status === '最近生活记录' && !view.focus && ' · 最近记录'}</span>
-      <button type="button" onClick={onOpenRoom} aria-label="打开生活场景"><Icon name="sofa"/></button>
-    </div>}
-    <div id={id} hidden={compact && !phone && !expanded}>
-      <SceneStage view={view} persona={persona} motion={motion}>
-        {(!compact || phone) && <button type="button" className="chat-scene-open" onClick={onOpenRoom} aria-label={phone ? '打开生活场景' : undefined}>
-          <Icon name="sofa"/>{!phone && '生活场景'}
-        </button>}
-        {phone && <span className="chat-scene-activity">{view.activity}{view.status === '最近生活记录' && !view.focus && ' · 最近记录'}</span>}
-        {reply?.text ? <button type="button" className="scene-reply" aria-label="查看角色回复原文" onClick={() => onOpenReply(reply.id)}>
-          <span>{reply.text}</span>
-        </button> : view.focus === 'replying' && <div className="scene-reply scene-reply-wait" aria-label="角色正在回复">
-          <span className="typing" aria-hidden="true"><i/><i/><i/></span>
-        </div>}
-      </SceneStage>
-    </div>
+      {phone && <span className="chat-scene-activity">{view.activity}{view.status === '最近生活记录' && !view.focus && ' · 最近记录'}</span>}
+      {reply?.text ? <button type="button" className="scene-reply" aria-label="查看角色回复原文" onClick={() => onOpenReply(reply.id)}>
+        <span>{reply.text}</span>
+      </button> : view.focus === 'replying' && <div className="scene-reply scene-reply-wait" aria-label="角色正在回复">
+        <span className="typing" aria-hidden="true"><i/><i/><i/></span>
+      </div>}
+    </SceneStage>
   </section>;
 }
 
-export function LivingSceneCard({ view, persona, appearance }: { view: SceneView; persona?: Persona; appearance: SceneAppearance }) {
+export function LivingSceneCard({ view, appearance }: { view: SceneView; appearance: SceneAppearance }) {
   const time = view.time;
   return <section className="settings-card living-scene-card" aria-label="生活场景">
-    <SceneStage view={view} persona={persona} motion={appearance.motion}/>
+    <SceneStage view={view} motion={appearance.motion}/>
     <div className="living-scene-information">
       <h1><Icon name="sofa"/>生活场景</h1>
       <div className="scene-current">
