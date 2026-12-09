@@ -922,10 +922,6 @@ async fn companion_context_reaches_the_actual_request_without_extra_analysis_cal
     task.await.unwrap();
     let captured = requests.lock().unwrap();
     assert_eq!(captured.len(), 1);
-    assert_eq!(
-        captured[0].body["tools"][0]["function"]["name"],
-        "lookup_memory"
-    );
     let system = captured[0].body["messages"][0]["content"].as_str().unwrap();
     assert!(system.contains("初次相识"));
     assert!(system.contains("我喜欢去海边看星星"));
@@ -934,6 +930,44 @@ async fn companion_context_reaches_the_actual_request_without_extra_analysis_cal
     let store = service.store.lock().unwrap();
     assert_eq!(store.bond_snapshot(&persona).unwrap().applied_events, 1);
     assert_eq!(store.usage_summary().unwrap().measured_requests, 1);
+}
+
+#[tokio::test]
+async fn natural_questions_in_the_permanent_thread_enable_only_authorized_memory_tools() {
+    let (endpoint, requests, task) = server(vec![success("回应追问"), success("普通回复")]).await;
+    let (service, _) = service(endpoint);
+    let persona = service.store.lock().unwrap().personas().unwrap().remove(0);
+    let thread = &persona.main_conversation_id;
+
+    let (observe, mut events) = observer();
+    service
+        .start(input(thread, "接下来会怎样？"), observe)
+        .unwrap();
+    assert_eq!(final_event(&mut events).await.state, "complete");
+    idle(&service).await;
+
+    {
+        let mut store = service.store.lock().unwrap();
+        let mut preferences = store.companion_preferences(&persona.id).unwrap();
+        preferences.memory_tools = false;
+        store
+            .save_companion_preferences(&persona.id, &preferences)
+            .unwrap();
+    }
+    let (observe, mut events) = observer();
+    service
+        .start(input(thread, "现在说哪一个？"), observe)
+        .unwrap();
+    assert_eq!(final_event(&mut events).await.state, "complete");
+    task.await.unwrap();
+
+    let captured = requests.lock().unwrap();
+    assert_eq!(captured.len(), 2);
+    assert_eq!(
+        captured[0].body["tools"][0]["function"]["name"],
+        "lookup_memory"
+    );
+    assert!(captured[1].body.get("tools").is_none());
 }
 
 #[tokio::test]
