@@ -585,7 +585,7 @@ dependencies = [
 name = "companion-app"
 version = "0.1.6"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "companion-chat",
  "companion-core",
  "companion-secrets",
@@ -612,7 +612,7 @@ dependencies = [
 name = "companion-chat"
 version = "0.1.6"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "companion-core",
  "companion-secrets",
  "futures-util",
@@ -629,7 +629,7 @@ dependencies = [
 name = "companion-core"
 version = "0.1.6"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "rusqlite",
@@ -691,7 +691,7 @@ dependencies = [
 name = "companion-video"
 version = "0.1.6"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "companion-core",
  "reqwest 0.12.28",
  "serde",
