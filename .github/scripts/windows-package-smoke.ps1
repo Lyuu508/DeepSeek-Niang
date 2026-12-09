@@ -2,6 +2,12 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This installation smoke test is restricted to GitHub Actions.' }
 $Config = Get-Content -Raw 'apps/companion/src-tauri/tauri.conf.json' | ConvertFrom-Json
+$ScenePreview = $env:COMPANION_SCENE_PREVIEW -eq 'true'
+if ($ScenePreview) {
+    $Overlay = Get-Content -Raw 'apps/companion/src-tauri/tauri.scene-preview.conf.json' | ConvertFrom-Json
+    if ($Overlay.identifier -ne 'io.local.deepseekcompanion.scenepreview') { throw 'Unexpected preview identity' }
+    $Config.identifier = $Overlay.identifier
+}
 if ($Config.version -ne ((Get-Content VERSION.json | ConvertFrom-Json).version)) { throw 'Unexpected test version' }
 $Target = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
 $Packages = @(Get-ChildItem (Join-Path $Target 'bundle/nsis') -Filter '*.exe')
@@ -69,7 +75,7 @@ $LocalVideoBundled = $false
 $VoiceBundled = $false
 $InterfaceBundled = $false
 if (Test-Path 'apps/companion/pet.html') {
-    if ($Config.identifier -ne 'io.local.deepseekcompanion') { throw 'Expected the main Windows installation identity' }
+    if (-not $ScenePreview -and $Config.identifier -ne 'io.local.deepseekcompanion') { throw 'Expected the main Windows installation identity' }
     $InstalledPayload = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($InstalledApps[0].FullName))
     foreach ($Resource in @('pet.html', 'pet_motion', 'pet_action')) {
         if (-not $InstalledPayload.Contains($Resource)) { throw "Missing desktop pet resource in the installed client: $Resource" }
@@ -96,6 +102,11 @@ if (Test-Path 'apps/companion/pet.html') {
     $InterfaceBundled = $true
     foreach ($Asset in @('portrait-full.webp','avatar-chibi.webp','peeking.webp','scene-night.webp')) {
         if (-not $InstalledPayload.Contains('branding/ocean/' + $Asset)) { throw "Missing installed scene or character: $Asset" }
+    }
+    if (Test-Path 'apps/companion/public/branding/life-scenes/reading.webp') {
+        foreach ($Asset in @('room-day.webp','room-night.webp','reading.webp','lying.webp')) {
+            if (-not $InstalledPayload.Contains('branding/life-scenes/' + $Asset)) { throw "Missing immersive scene asset: $Asset" }
+        }
     }
 }
 Add-Type -AssemblyName System.Drawing
@@ -174,6 +185,7 @@ public static class CompanionWindowCapture {
         } finally { $Graphics.Dispose(); $Bitmap.Dispose() }
     }
     if (-not $Screenshot) { throw 'Installed window did not produce a nonblank foreground screenshot' }
+    if ($ScenePreview -and -not (Test-Path (Join-Path $env:APPDATA $Config.identifier))) { throw 'Preview application did not create its isolated data directory' }
     $Report = [ordered]@{
         version = $Config.version
         build_commit = (git rev-parse HEAD)

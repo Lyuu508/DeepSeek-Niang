@@ -50,6 +50,7 @@ function merge(rows:ChatMessage[],incoming:ChatMessage):ChatMessage[]{
 }
 function time(value:number|null){return value===null?'早期记录':new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(value);}
 type AppPage = 'chat' | 'settings' | 'personas' | 'companion' | 'plugins' | 'about';
+type RoomPanel = 'history' | 'status';
 const navigation: { page: AppPage; label: string; icon: IconName }[] = [
  {page:'chat',label:'聊天',icon:'chat'}, {page:'personas',label:'人格管理',icon:'persona'},
  {page:'companion',label:'关系与日常',icon:'bond'},
@@ -143,13 +144,17 @@ function App(){
  const [page,setPage]=useState<AppPage>('chat');
  const [settingsSection,setSettingsSection]=useState<SettingsSection>('appearance');
  const [editingPersona,setEditingPersona]=useState<string>();
+ const [roomPanel,setRoomPanel]=useState<RoomPanel|null>(null);
+ const roomHistoryId=useId();
+ const roomStatusId=useId();
  const readingShares=useRef(new Set<string>());
  const notifyingShares=useRef(new Set<string>());
  useEffect(()=>{
   if(!companion||companion.persona_id!==boot?.active_persona_id||runtimeMode!=='native')return;
+  const room=boot.personas.find(p=>p.id===boot.active_persona_id)?.is_builtin;
   function updateShares(){
    if(!companion)return;
-   const reading=page==='chat'&&document.visibilityState==='visible'&&document.hasFocus();
+   const reading=page==='chat'&&(!room||roomPanel==='history')&&document.visibilityState==='visible'&&document.hasFocus();
    for(const share of companion.life.proactive_messages){
     if(share.state!=='delivered'||share.read_at_ms)continue;
     const key=companion.persona_id+'/'+share.id;
@@ -167,7 +172,7 @@ function App(){
   window.addEventListener('focus',updateShares);
   document.addEventListener('visibilitychange',updateShares);
   return()=>{window.removeEventListener('focus',updateShares);document.removeEventListener('visibilitychange',updateShares);};
- },[companion,page,boot?.active_persona_id]);
+ },[companion,page,boot,roomPanel]);
 
  const [allMessages,setAllMessages]=useState<Record<string,ChatMessage[]>>({});
  const [sourceMessage,setSourceMessage]=useState<string|null>(null);
@@ -176,8 +181,6 @@ function App(){
  const [drafts,setDrafts]=useState<Record<string,string>>({});
  const [waitingNotes,setWaitingNotes]=useState<Record<string,{text:string;after:string}>>({});
  const [spotlight,setSpotlight]=useState<{conversation:string;message:string}|null>(null);
- const [phoneSceneOpen,setPhoneSceneOpen]=useState(()=>!matchMedia('(max-height: 620px)').matches);
- const phoneSceneId=useId();
  const [images,setImages]=useState<Record<string,ChatImage[]>>({});
  const [videoDraft,setVideoDraft]=useState<{persona:string;file:File}|undefined>();
  const [videoStatus,setVideoStatus]=useState('');
@@ -260,7 +263,7 @@ function App(){
   const timer=window.setTimeout(()=>setSpotlight(null),10000);
   return()=>window.clearTimeout(timer);
  },[spotlight]);
- useLayoutEffect(()=>{if(nearBottom.current)bottom.current?.scrollIntoView({block:'end'});},[visible,loading,phoneSceneOpen]);
+ useLayoutEffect(()=>{if(nearBottom.current)bottom.current?.scrollIntoView({block:'end'});},[visible,loading,roomPanel]);
  useEffect(()=>{
   if(!active?.detached)return;let stale=false;const job=active;
   const poll=async()=>{
@@ -304,6 +307,9 @@ function App(){
     if(event.conversation_id===context.conversation&&event.message.state==='complete'&&event.message.content.trim()){
      setSpotlight({conversation:event.conversation_id,message:event.message.id});
     }
+    if(event.conversation_id===context.conversation&&context.page==='chat'&&event.message.finish_reason==='image'&&event.message.state==='complete'){
+     nearBottom.current=true;setRoomPanel('history');
+    }
     if(!fromPet&&event.message.finish_reason!=='image'&&runtimeMode==='native'&&requestIsActive(event.request_id)&&event.message.state==='complete'
       &&context.persona&&context.page==='chat'&&context.conversation===event.conversation_id){
      void invoke<boolean>('cloud_voice_auto',{persona:context.persona}).then(enabled=>{
@@ -330,6 +336,7 @@ function App(){
  },[boot?.platform]);
  async function switchPersona(id:string,toSettings=false){
   if(switchLock.current)return;switchLock.current=true;setSwitching(true);setError(null);
+  setRoomPanel(null);
   voice.stop();
   try{await native.selectPersona(id);await refresh();setEditingPersona(toSettings?id:undefined);setPage(toSettings?'personas':'chat');setDrawer(false);}catch(e){setError(failure(e));}finally{switchLock.current=false;setSwitching(false);}
  }
@@ -408,7 +415,6 @@ function App(){
  const replying=active?.conversation===conversation&&active.started;
  const recentReply=spotlight?.conversation===conversation?rows.find(row=>row.id===spotlight.message&&row.selected):undefined;
  const sceneFocus:SceneFocus=voice.phase==='playing'?'speaking':replying?'replying':recentReply?'chatting':null;
- const phoneSceneExpanded=phoneSceneOpen&&(!imeOpen||sceneFocus!==null);
  const scene=describeScene(currentCompanion,sceneFocus,sceneAppearance.timed);
  const sceneMessage=replying?rows.filter(row=>row.role==='assistant'&&row.selected&&!terminal(row)).at(-1):recentReply;
  const reply=sceneMessage?{id:sceneMessage.id,text:messageParts('assistant',sceneMessage.content).at(-1)?.trim().slice(0,360)??''}:undefined;
@@ -430,9 +436,15 @@ function App(){
   document.addEventListener('visibilitychange',deliver);
   return()=>document.removeEventListener('visibilitychange',deliver);
  },[page,conversation,waitingNote,scene.readyForNote,scene.busyUntil,canSend,voice.phase]);
- const navigate=(destination:AppPage)=>{setTimelineDiary(undefined);setEditingPersona(undefined);if(destination==='settings')setSettingsSection('appearance');setPage(destination);setDrawer(false);};
+ const navigate=(destination:AppPage)=>{setTimelineDiary(undefined);setEditingPersona(undefined);setRoomPanel(null);if(destination==='settings')setSettingsSection('appearance');setPage(destination);setDrawer(false);};
  const openSettings=(section:SettingsSection)=>{setTimelineDiary(undefined);setSettingsSection(section);setPage('settings');setDrawer(false);};
- const openSource=(id:string)=>{nearBottom.current=false;setSourceMessage(id);navigate('chat');};
+ const openSource=(id:string)=>{nearBottom.current=false;setSourceMessage(id);navigate('chat');setRoomPanel('history');};
+ const toggleRoomPanel=(next:RoomPanel)=>{
+  if(roomPanel===next){setRoomPanel(null);return;}
+  input.current?.blur();
+  if(next==='history'){nearBottom.current=true;setSourceMessage(null);}
+  setRoomPanel(next);
+ };
  const openLifeSource=(entry:LifeTimelineEvent)=>{
   if(entry.source_kind==='chat'||entry.source_kind==='share'){openSource(entry.source_id);return;}
   openSettings('memory');
@@ -442,7 +454,7 @@ function App(){
   if(page!=='chat'||!sourceMessage||loading)return;
   const item=document.querySelector(`[data-message-id="${CSS.escape(sourceMessage)}"]`);
   if(item instanceof HTMLElement){item.scrollIntoView({block:'center'});item.focus({preventScroll:true});}
- },[page,sourceMessage,visible,loading]);
+ },[page,sourceMessage,visible,loading,roomPanel]);
  async function copyMessage(id:string,content:string){
   try{await navigator.clipboard.writeText(content);setCopied(id);}
   catch{setError({code:'CLIPBOARD_UNAVAILABLE',message:'无法复制到系统剪贴板。可以选中文字后手动复制。',retryable:true});}
@@ -452,8 +464,12 @@ function App(){
   try{await native.collectSharedMemory(persona.id,id);setCollected(id);await refresh();}
   catch(e){setError(failure(e));}
  }
- const chatScene={view:scene,motion:sceneAppearance.motion,reply,onOpenReply:openSource,onOpenRoom:()=>navigate('companion')};
- return <div className="app" data-theme={dark?'dark':'light'} data-palette={appearance.value.palette} data-platform={mobile?'android':'desktop'} data-page={page} data-ime={imeOpen}>
+ const historyExpanded=roomPanel==='history';
+ const statusExpanded=roomPanel==='status';
+ const affection=currentCompanion?.relationship.affection;
+ const unread=currentCompanion?.life.proactive_messages.some(item=>item.state==='delivered'&&!item.read_at_ms);
+ return <div className="app" data-theme={dark?'dark':'light'} data-palette={appearance.value.palette} data-platform={mobile?'android':'desktop'} data-page={page}
+  data-room={page==='chat'&&hasCharacterRoom} data-ime={imeOpen}>
   <header>
    <button className="menu-toggle" aria-label="打开侧栏" aria-expanded={drawer} onClick={()=>setDrawer(true)}>
     <span className="desktop-menu-symbol"><Icon name="more"/></span>
@@ -463,10 +479,6 @@ function App(){
    <div className="header-actions">
     {runtimeMode==='native'&&boot?.platform==='windows'&&<button className="desktop-pet-entry" onClick={()=>openSettings('pet')}><Icon name="pet"/>桌宠</button>}
     <span className={`connection-badge ${boot?.key_status.configured?'ready':''}`}><i/>{boot?.key_status.configured?'密钥已配置':'待配置密钥'}</span>
-    {mobile&&page==='chat'&&hasCharacterRoom&&<button type="button" className="icon-button" aria-label="角色场景" aria-expanded={phoneSceneExpanded}
-     aria-controls={phoneSceneId} onClick={()=>{if(imeOpen&&!phoneSceneExpanded){input.current?.blur();setPhoneSceneOpen(true);}else setPhoneSceneOpen(open=>!open);}}>
-     <Icon name="persona"/>
-    </button>}
     <button className="icon-button" aria-label="切换深浅色" onClick={()=>appearance.update({mode:dark?'light':'dark'})}><Icon name={dark?'sun':'moon'}/></button>
    </div>
   </header>
@@ -504,11 +516,29 @@ function App(){
       setWaitingNotes(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setImages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
       setLocalImages(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!threads.includes(id))));
-     }}/></div>:<div className="chat-layout"><section className="chat-main" data-character-room={hasCharacterRoom} data-empty={visible.length===0}>
-    <div className="chat-scenery" aria-hidden="true"/>
-    {hasCharacterRoom&&<ChatScene {...chatScene} phone={mobile?{expanded:phoneSceneExpanded,id:phoneSceneId}:undefined}/>}
-    <div className="message-scroll" ref={scroll} onScroll={()=>{const n=scroll.current;if(n)nearBottom.current=n.scrollHeight-n.scrollTop-n.clientHeight<100;}}>
-     {!visible.length&&!loading&&<div className="welcome">{(!hasCharacterRoom||mobile)&&<>{hasCharacterRoom?<Art name="peeking" className="welcome-character" eager/>:<Avatar persona={persona}/>}<h1>和{persona?.name??'DeepSeek娘'}，接着聊</h1></>}<div className="suggestions">{['聊聊今天的小事','一起想一个新点子','今天想学点什么？'].map(s=><button key={s} disabled={!connected} onClick={()=>{setDrafts(old=>({...old,[conversation]:s}));input.current?.focus();}}>{s}<span>↗</span></button>)}</div></div>}
+     }}/></div>:<div className="chat-layout"><section className="chat-main" data-character-room={hasCharacterRoom}
+     onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing&&roomPanel)setRoomPanel(null);}}>
+    {!hasCharacterRoom&&<div className="chat-scenery" aria-hidden="true"/>}
+    {hasCharacterRoom&&<ChatScene view={scene} motion={sceneAppearance.motion} reply={reply}
+       onOpenReply={openSource} onOpenRoom={()=>navigate('companion')}
+       history={{id:roomHistoryId,expanded:historyExpanded,toggle:()=>toggleRoomPanel('history'),unread}}
+       status={<div className="room-status">
+        <button type="button" aria-label="角色状态" aria-expanded={statusExpanded} aria-controls={roomStatusId} onClick={()=>toggleRoomPanel('status')}>
+         <Icon name="bond"/><span>好感度</span><strong>{affection==null?'—':(affection/1000).toFixed(1)}</strong><Icon name="arrow"/>
+        </button>
+        <div id={roomStatusId} className="room-status-float" hidden={!statusExpanded}>
+         {statusExpanded&&<CompanionRail boot={boot} data={currentCompanion} scene={scene}/>}
+        </div>
+       </div>}/>}
+    <div className={hasCharacterRoom?'message-scroll room-transcript':'message-scroll'}
+     id={hasCharacterRoom?roomHistoryId:undefined} hidden={hasCharacterRoom&&!historyExpanded} ref={scroll}
+     onScroll={()=>{const n=scroll.current;if(n)nearBottom.current=n.scrollHeight-n.scrollTop-n.clientHeight<100;}}>
+     {hasCharacterRoom&&<div className="room-transcript-heading"><h2>聊天记录</h2><button type="button" aria-label="收起聊天记录"
+      onClick={()=>setRoomPanel(null)}><Icon name="close"/></button></div>}
+     {!visible.length&&!loading&&(
+      hasCharacterRoom?<p className="room-history-empty">还没有聊天记录</p>:
+       <div className="welcome"><Avatar persona={persona}/><h1>和{persona?.name??'DeepSeek娘'}，接着聊</h1><div className="suggestions">{['聊聊今天的小事','一起想一个新点子','今天想学点什么？'].map(s=><button key={s} disabled={!connected} onClick={()=>{setDrafts(old=>({...old,[conversation]:s}));input.current?.focus();}}>{s}<span>↗</span></button>)}</div></div>
+     )}
      {loading&&<div className="loading-history" role="status"><Art name="waiting"/>正在读取人格时间线…</div>}
      <div className="messages" aria-label="永久聊天时间线">{visible.flatMap(message=>{
       const parts=messageParts(message.role,message.content);
@@ -562,7 +592,7 @@ function App(){
       removeWaitingNote();
      }}:undefined}
      onGenerateImage={()=>void send(undefined,false,false,undefined,true)} onStop={()=>void stopCurrent()} onConfigure={()=>openSettings('api')} onSettings={()=>openSettings('voice')}/>
-   </section>{!mobile&&<CompanionRail boot={boot} data={currentCompanion} scene={scene}/>}</div>}
+   </section>{!mobile&&!hasCharacterRoom&&<CompanionRail boot={boot} data={currentCompanion} scene={scene}/>}</div>}
   </main>
   </div>
   <MobileNav page={page} onSelect={destination=>{if(destination==='more'){setDrawer(v=>!v);return;}navigate(destination);}}/>

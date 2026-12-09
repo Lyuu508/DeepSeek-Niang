@@ -922,6 +922,10 @@ async fn companion_context_reaches_the_actual_request_without_extra_analysis_cal
     task.await.unwrap();
     let captured = requests.lock().unwrap();
     assert_eq!(captured.len(), 1);
+    assert_eq!(
+        captured[0].body["tools"][0]["function"]["name"],
+        "lookup_memory"
+    );
     let system = captured[0].body["messages"][0]["content"].as_str().unwrap();
     assert!(system.contains("初次相识"));
     assert!(system.contains("我喜欢去海边看星星"));
@@ -1229,7 +1233,7 @@ async fn diary_is_composed_by_the_provider_then_recalled_by_the_actual_chat_tool
     };
     let (observe, mut events) = observer();
     service
-        .start(input(&thread, "你记得那次海岸电台的日记吗？"), observe)
+        .start(input(&thread, "海岸电台那段，然后呢？"), observe)
         .unwrap();
     let response = final_event(&mut events).await;
     assert_eq!(response.content, "海岸电台的对话在我的日记里留了一笔。");

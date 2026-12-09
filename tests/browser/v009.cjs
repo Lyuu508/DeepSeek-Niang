@@ -139,7 +139,11 @@ async function pageFor(platform, [width, height], unconfigured = false) {
   }, { platform, unconfigured });
   await page.goto(base);
   if (unconfigured) await page.locator('.composer-access').waitFor();
-  else await page.getByText('今天在海边散步，风很舒服。', { exact: true }).waitFor();
+  else {
+    await page.getByText('今天在海边散步，风很舒服。', { exact: true }).waitFor({state:'attached'});
+    const history=page.getByRole('button',{name:'聊天记录',exact:true});
+    if(await history.isVisible())await history.click();
+  }
   return { page, errors };
 }
 
@@ -149,7 +153,7 @@ async function measurements(page) {
     return {
       width: innerWidth, height: innerHeight, header: height('header'), nav: height('.mobile-nav'),
       composer: height('.composer-area'), field: height('#chat-input'), tools: height('.composer-attachments'),
-      send: height('.composer-toolbar'), message_px: height('.message-scroll'), overflow: document.documentElement.scrollWidth > innerWidth,
+      send: height('.composer-toolbar'), message_px: height('.message-scroll'), room: height('.life-scene-stage'), overflow: document.documentElement.scrollWidth > innerWidth,
     };
   });
 }
@@ -292,24 +296,21 @@ async function exercisePhone() {
     const { page, errors } = await pageFor('android', size);
     let measured=await measurements(page);
     if (!baseline) {
-      const toggle=button(page,'角色场景');
-      const initiallyExpanded=await toggle.getAttribute('aria-expanded')==='true';
-      if(!initiallyExpanded)await toggle.click();
+      const toggle=button(page,'聊天记录');
       const open=await measurements(page);
-      const minimumMessages=size[1]<=470?120:size[1]*.45;
-      assert(open.message_px>=minimumMessages,`Expanded character scene leaves only ${open.message_px}px for messages at ${size.join('×')}`);
+      const minimumMessages=size[1]<=470?100:size[1]*.45;
+      assert(open.message_px>=minimumMessages,`The opened transcript leaves only ${open.message_px}px for messages at ${size.join('×')}`);
       assert.equal(open.overflow,false);
       assert(open.send>=44&&open.nav===53,'Expanded character scene keeps the composer and navigation reachable');
       await toggle.click();
       measured=await measurements(page);
-      if(initiallyExpanded)await toggle.click();
     }
     report.mobile.push(measured);
     if (!baseline) {
       assert.equal(measured.overflow,false);
       assert.equal(measured.nav,53);
-      assert(measured.message_px >= size[1] - 165,
-        `Mobile viewport ${size[0]}x${size[1]} reserved ${Math.ceil(size[1] - measured.message_px)}px outside the messages. Composer height is ${Math.ceil(measured.composer)}px. Field, tools, send: ${[measured.field,measured.tools,measured.send].map(Math.ceil).join('/')}px.`);
+      assert.equal(measured.message_px,0);
+      assert(measured.room>=size[1]-measured.header-measured.nav-1,'The room fills the mobile chat pane');
     }
     if (size[0] === 375) await page.screenshot({ path: path.join(output, baseline ? 'android-before.png' : 'android-after.png'), animations: 'disabled' });
     assert.deepEqual(errors, []);

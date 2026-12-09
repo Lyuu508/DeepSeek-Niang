@@ -59,6 +59,9 @@ def verify(apk, signed=True, test_package=False, fresh_test=False):
             b'inspect_plugin', b'due_plugin_reminders', b'diary_list', b'diary_request', b'diary_source']), 'Compiled interface IPC is missing'
         for asset in ['portrait-full.webp','avatar-chibi.webp','peeking.webp','scene-night.webp']:
             assert ('branding/ocean/'+asset).encode() in native, f'Missing installed art asset: {asset}'
+        if (ROOT / 'apps/companion/public/branding/life-scenes/reading.webp').is_file():
+            for asset in ['room-day.webp', 'room-night.webp', 'reading.webp', 'lying.webp']:
+                assert ('branding/life-scenes/'+asset).encode() in native, f'Missing immersive scene asset: {asset}'
     badging = subprocess.check_output(sdk_command(tools,'aapt2','dump','badging',str(apk)), text=True)
     match = re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging)
     expected_id = 'io.local.deepseekcompanion.test2' if fresh_test else ('io.local.deepseekcompanion.test' if test_package else 'io.local.deepseekcompanion')

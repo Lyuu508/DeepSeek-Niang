@@ -1,0 +1,132 @@
+name: Publish verified scene preview
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact main commit for the preview
+        required: true
+        type: string
+      ci_run_id:
+        description: CI run for that commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: stage-release
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    if: github.ref == 'refs/heads/main' && inputs.source_sha == github.sha
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the authorized source and CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+          sha, run_id = os.environ['SOURCE_SHA'], os.environ['CI_RUN_ID']
+          repo = os.environ['GITHUB_REPOSITORY']
+          assert re.fullmatch(r'[0-9a-f]{40}', sha) and re.fullmatch(r'[0-9]+',run_id)
+          assert subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip() == sha
+          assert json.loads(Path('VERSION.json').read_text())['version'] == '0.1.6'
+          run = json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{run_id}']))
+          assert run['path'] == '.github/workflows/ci.yml' and run['event'] == 'push'
+          assert run['head_sha'] == sha and run['head_branch'] == 'main' and run['head_repository']['full_name'] == repo
+          assert run['status'] != 'completed' or run['conclusion'] == 'success'
+          PY
+          found="$(git ls-remote origin refs/tags/v0.1.6-scene-preview.1)"
+          test -z "$found"
+  packages:
+    needs: authorize
+    uses: ./.github/workflows/native-packages.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      android_compile_only: true
+      fresh_test_identity: true
+      scene_preview: true
+    secrets:
+      TEST_RELEASE_SIGNING_B64: ${{ secrets.TEST_RELEASE_SIGNING_B64 }}
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      CI_RUN_ID: ${{ inputs.ci_run_id }}
+      PREVIEW_TAG: v0.1.6-scene-preview.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Await passing automation for the same commit
+        id: tests
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, time
+          run_id, sha = os.environ['CI_RUN_ID'], os.environ['SOURCE_SHA']
+          prefix = f"repos/{os.environ['GH_REPO']}/actions/runs/{run_id}"
+          def get(path):
+              return json.loads(subprocess.check_output(['gh','api',path]))
+          for _ in range(20):
+              run = get(prefix)
+              assert run['head_sha'] == sha and run['path'] == '.github/workflows/ci.yml'
+              if run['status'] == 'completed':
+                  assert run['conclusion'] == 'success'
+                  break
+              time.sleep(30)
+          else:
+              raise SystemExit('CI is still pending')
+          candidates = [item for item in get(prefix+'/artifacts?per_page=100')['artifacts']
+                        if re.fullmatch(r'automated-test-reports-[0-9]+',item['name'])
+                        and not item['expired'] and item['workflow_run']['head_sha'] == sha]
+          item = max(candidates,key=lambda item:int(item['name'].rsplit('-',1)[1]))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write(f"artifact={item['id']}\n")
+          PY
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ steps.tests.outputs.artifact }}
+          run-id: ${{ inputs.ci_run_id }}
+          github-token: ${{ github.token }}
+          path: artifacts/automated-test-reports-preview
+          merge-multiple: true
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: '*-package-*'
+          path: artifacts
+      - name: Verify package provenance and assemble preview artifacts
+        run: python3 .github/scripts/collect-packages.py artifacts release-files --scene-preview
+      - name: Publish the distinct prerelease and verify its public installer links
+        run: |
+          found="$(git ls-remote origin "refs/tags/$PREVIEW_TAG")"
+          test -z "$found"
+          cp docs/SCENE_PREVIEW.md "$RUNNER_TEMP/scene-preview-notes.md"
+          printf '\n[源码提交](https://github.com/%s/commit/%s) · [自动化](https://github.com/%s/actions/runs/%s)\n' "$GH_REPO" "$SOURCE_SHA" "$GH_REPO" "$CI_RUN_ID" >> "$RUNNER_TEMP/scene-preview-notes.md"
+          gh release create "$PREVIEW_TAG" release-files/*.exe release-files/*.apk release-files/*.png release-files/SHA256SUMS.txt release-files/BUILD-RESULTS.json release-files/UI-TEST-RESULTS.json \
+            --target "$SOURCE_SHA" --title 'DeepSeek娘 v0.1.6 · 沉浸房间测试版' \
+            --notes-file "$RUNNER_TEMP/scene-preview-notes.md" --draft --prerelease --latest=false
+          gh release edit "$PREVIEW_TAG" --draft=false --latest=false
+          mkdir -p "$RUNNER_TEMP/public-preview"
+          while read -r checksum filename; do
+            curl --fail --silent --show-error --location --retry 4 --max-time 150 \
+              "https://github.com/$GH_REPO/releases/download/$PREVIEW_TAG/$filename" -o "$RUNNER_TEMP/public-preview/$filename"
+          done < release-files/SHA256SUMS.txt
+          cp release-files/SHA256SUMS.txt "$RUNNER_TEMP/public-preview/"
+          (cd "$RUNNER_TEMP/public-preview" && sha256sum -c SHA256SUMS.txt)
+          gh release view "$PREVIEW_TAG" --json url,isPrerelease,isDraft --jq 'select(.isPrerelease and (.isDraft|not)) | .url' >> "$GITHUB_STEP_SUMMARY"

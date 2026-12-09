@@ -1,7 +1,7 @@
 use crate::{ChatFailure, deepseek::DeepSeekClient};
 use companion_core::{
     chat::{ChatMessage, ChatSettings, PreparedChat, StartChat, TokenUsage},
-    companion::intelligence::ConversationContext,
+    companion::intelligence::{ConversationContext, DialogueIntent},
     storage::Store,
 };
 use companion_secrets::{Secret, SecretStore};
@@ -352,31 +352,33 @@ impl ChatService {
             let persona = store.permanent_persona(&task.conversation_id).ok()?;
             let prefs = store.companion_preferences(&persona.id).ok()?;
             let question = prompt.messages.last()?.content.as_str();
-            let wants_evidence = [
-                "记得",
-                "日记",
-                "上次",
-                "前几天",
-                "以前",
-                "之前",
-                "那天",
-                "认识",
-                "昨晚",
-                "上周",
-                "去年",
-                "看了什么",
-                "在干什么",
-                "一起",
-                "后来",
-                "分享",
-                "讲过",
-                "remember",
-                "diary",
-                "last week",
-                "earlier",
-            ]
-            .iter()
-            .any(|word| question.contains(word));
+            let wants_evidence = prompt.intent == DialogueIntent::FollowUp
+                || question.contains(['?', '？'])
+                || [
+                    "记得",
+                    "日记",
+                    "上次",
+                    "前几天",
+                    "以前",
+                    "之前",
+                    "那天",
+                    "认识",
+                    "昨晚",
+                    "上周",
+                    "去年",
+                    "看了什么",
+                    "在干什么",
+                    "一起",
+                    "后来",
+                    "分享",
+                    "讲过",
+                    "remember",
+                    "diary",
+                    "last week",
+                    "earlier",
+                ]
+                .iter()
+                .any(|word| question.contains(word));
             (wants_evidence
                 && prefs.memory_tools
                 && prefs.memory_context

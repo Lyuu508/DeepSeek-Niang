@@ -9,8 +9,9 @@ async function settingsPage(page,name){await settings(page);await setting(page,n
 async function personaEditor(page){await menu(page);await page.getByRole('button',{name:'人格管理',exact:true}).click();await page.getByRole('button',{name:'编辑人物设定',exact:true}).click();}
 async function companionPage(page){await menu(page);await page.getByRole('navigation',{name:'主要页面'}).getByRole('button',{name:'关系与日常',exact:true}).click();}
 async function chatUseCount(page){await companionPage(page);return (await page.locator('.usage-table tbody tr').filter({hasText:'聊天'}).locator('td').nth(1).innerText()).trim();}
-async function chat(page){await menu(page);await page.locator('.persona-list button[aria-current="true"]').click();}
-async function switchTo(page,name){await menu(page);await page.locator('.persona-list button').filter({hasText:name}).click();await page.waitForFunction(expected=>document.querySelector('header strong')?.textContent===expected,name);}
+async function transcript(page){const button=page.getByRole('button',{name:'聊天记录',exact:true});if(await button.isVisible()&&await button.getAttribute('aria-expanded')==='false')await button.click();}
+async function chat(page,showTranscript=true){await menu(page);await page.locator('.persona-list button[aria-current="true"]').click();if(showTranscript)await transcript(page);}
+async function switchTo(page,name){await menu(page);await page.locator('.persona-list button').filter({hasText:name}).click();await page.waitForFunction(expected=>document.querySelector('header strong')?.textContent===expected,name);await transcript(page);}
 async function configure(page){await settings(page);await setting(page,'API 配置');await page.getByLabel('API Key',{exact:true}).fill('fixture-ui-key-only');await page.getByRole('button',{name:'保存密钥',exact:true}).click();await page.getByText('模拟测试：已更新配置标记，未保存真实凭据。',{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('#api-key').value==='');}
 (async()=>{
  if(!process.env.COMPANION_TEST_BASE_URL){const vite=path.join(path.dirname(require.resolve('vite/package.json')),'bin/vite.js');server=spawn(process.execPath,[vite,'--host','127.0.0.1','--port',String(new URL(base).port),'--strictPort'],{cwd:path.join(root,'apps/companion'),stdio:'ignore'});}
@@ -21,16 +22,26 @@ async function configure(page){await settings(page);await setting(page,'API 配�
  await page.goto(base+'/?test=mock',{waitUntil:'networkidle'});
  await check('one default persona, permanent space, and no traditional conversation entry',async()=>{await page.locator('.persona-list button').waitFor();assert.equal(await page.locator('.persona-list button').count(),1);assert.match(await page.locator('.mode-banner').innerText(),/模拟验收模式/);for(const text of ['开启新对话','最近的对话','默认对话'])assert.equal(await page.getByText(text,{exact:true}).count(),0);assert.match(await page.locator('.brand').innerText(),/DeepSeek娘/);assert(!(await page.locator('.avatar').allInnerTexts()).some(x=>x==='DS'));});
  const defaultId=await page.locator('.persona-list button').getAttribute('data-persona-id');
- await check('desktop has a full width header and the character room inside chat with its own status rail',async()=>{
+ await check('the built-in persona fills desktop chat with a room and collapsible floating status',async()=>{
   const header=await page.locator('header').boundingBox();assert(header.x===0&&header.width===1440);
   assert.equal(await page.getByRole('button',{name:/新增人格/}).count(),0);
-  const list=await page.locator('.persona-list').boundingBox();const center=await page.locator('.chat-main').boundingBox();const rail=await page.getByRole('region',{name:'当前人格资料'}).boundingBox();
-  assert(list.x+list.width<=center.x&&center.x+center.width<=rail.x&&rail.width>=280);
-  const room=await page.locator('.chat-main').getByRole('region',{name:'聊天角色场景'}).boundingBox();
+  const list=await page.locator('.persona-list').boundingBox();const center=await page.locator('.chat-main').boundingBox();
+  const scene=page.getByRole('region',{name:'聊天角色场景'});
+  const room=await scene.boundingBox();
   const composer=await page.locator('.composer').boundingBox();
-  assert(room.x>=center.x&&room.x+room.width<=rail.x&&room.height>center.height/2);
-  assert(room.y+room.height<composer.y);
-  assert.equal(await page.getByRole('region',{name:'当前人格资料'}).getByRole('region',{name:'聊天角色场景'}).count(),0);
+  assert(list.x+list.width<=center.x);
+  assert.deepEqual(room,center);
+  assert(composer.y>room.y+room.height*.68&&composer.y+composer.height<room.y+room.height);
+  assert.equal(await page.locator('.room-transcript').isVisible(),false);
+  const status=page.getByRole('button',{name:'角色状态',exact:true});
+  assert.equal(await status.getAttribute('aria-expanded'),'false');
+  assert.equal(await page.getByRole('region',{name:'当前人格资料'}).count(),0);
+  await status.click();
+  const rail=await page.getByRole('region',{name:'当前人格资料'}).boundingBox();
+  assert(rail.x>center.x+center.width/2&&rail.x+rail.width<=center.x+center.width);
+  assert.deepEqual(await scene.boundingBox(),room);
+  await status.press('Escape');
+  assert.equal(await status.getAttribute('aria-expanded'),'false');
   assert.equal(await page.locator('.persona-list button').count(),1);
   await page.screenshot({path:path.join(artifact,'desktop-three-pane-ui-fixture.png'),animations:'disabled'});
  });
@@ -302,6 +313,7 @@ async function configure(page){await settings(page);await setting(page,'API 配�
  await check('actual fixture chat can be collected, found, favorited and opened on desktop and phone',async()=>{
   await phone.getByRole('button',{name:'手机聊天',exact:true}).click();
   for(const [display,surface] of [['windows-layout',page],['android-layout',phone]]){
+   await transcript(surface);
    const source=surface.locator('.message.user').last();
    const group=await source.getAttribute('data-message-group');
    const term=(await surface.locator(`[data-message-id="${group}"] .bubble`).innerText()).slice(0,8);
@@ -351,11 +363,12 @@ async function configure(page){await settings(page);await setting(page,'API 配�
   await page.clock.install();
   await page.goto(base+'/?test=mock&scenario=scene-study',{waitUntil:'networkidle'});
   await configure(page);
-  await chat(page);
+  await chat(page,false);
   const stage=page.getByRole('region',{name:'聊天角色场景'}).locator('.life-scene-stage');
   const input=page.getByLabel('发送给当前人格的消息');
   const reply=stage.getByRole('button',{name:'查看角色回复原文'});
   assert.equal(await stage.getAttribute('data-location'),'desk');
+  await stage.locator('img[src$="/reading.webp"]').first().waitFor();
   assert.equal(await stage.getAttribute('data-light'),'day');
   await page.screenshot({path:path.join(artifact,'living-scene-desktop-study-fixture.png'),animations:'disabled'});
   await input.fill('等你学完，聊聊海洋');
@@ -369,8 +382,8 @@ async function configure(page){await settings(page);await setting(page,'API 配�
   await reply.waitFor();
   assert.equal(await stage.getAttribute('data-location'),'middle');
   assert.equal(await reply.evaluate(el=>getComputedStyle(el).position),'absolute');
-  await page.locator('.message.assistant[data-state=complete]').waitFor();
-  assert.equal(await reply.innerText(),await page.locator('.message.assistant .bubble').last().innerText());
+  await page.locator('.message.assistant[data-state=complete]').waitFor({state:'attached'});
+  assert.equal(await reply.innerText(),await page.locator('.message.assistant .bubble').last().textContent());
   await page.screenshot({path:path.join(artifact,'living-scene-desktop-reply-fixture.png'),animations:'disabled'});
   await reply.click();
   assert.equal(await page.locator('.message.assistant[data-source-highlight=true]').count(),1);
@@ -401,24 +414,29 @@ async function configure(page){await settings(page);await setting(page,'API 配�
   assert(await page.getByLabel('发送给当前人格的消息').isVisible());
   await page.setViewportSize(viewport);
  });
- await check('the Android-sized chat shows the sleeping character at night and supports collapse and reduced motion',async()=>{
+ await check('Android fills chat with a bedside camera, floating status and a bottom input',async()=>{
   await phone.goto(base+'/?test=mock&scenario=scene-night',{waitUntil:'networkidle'});
   const chatScene=phone.getByRole('region',{name:'聊天角色场景'});
   const stage=chatScene.locator('.life-scene-stage');
-  await stage.locator('img[src$="/sleeping.webp"]').waitFor();
+  await stage.locator('img[src$="/lying.webp"]').waitFor();
   assert.equal(await stage.getAttribute('data-location'),'bed');
+  assert((await stage.locator('.scene-world').boundingBox()).x<0);
+  assert.deepEqual(await chatScene.boundingBox(),await phone.locator('.chat-main').boundingBox());
+  assert.equal(await phone.locator('.room-transcript').isVisible(),false);
   assert.equal(await stage.getAttribute('data-light'),'night');
   assert.equal(await stage.locator('.life-room-night').evaluate(el=>el.complete&&el.naturalWidth>0),true);
   assert(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await phone.screenshot({path:path.join(artifact,'living-scene-android-night-fixture.png'),animations:'disabled'});
   await phone.emulateMedia({reducedMotion:'reduce'});
-  assert.equal(await stage.locator('.life-scene-pose').evaluate(el=>el.getAnimations().length),0);
-  const toggle=phone.getByRole('button',{name:'角色场景',exact:true});
+  await phone.waitForFunction(()=>!document.querySelector('.chat-character-scene .life-scene-pose')?.getAnimations().length);
+  const toggle=phone.getByRole('button',{name:'角色状态',exact:true});
   await toggle.click();
-  assert.equal(await stage.isVisible(),false);
+  assert(await phone.getByRole('region',{name:'心情与关系'}).isVisible());
+  assert(await stage.isVisible());
   assert(await phone.getByLabel('发送给当前人格的消息').isVisible());
   await toggle.click();
-  await chatScene.getByRole('button',{name:'打开生活场景',exact:true}).click();
+  assert.equal(await phone.getByRole('region',{name:'心情与关系'}).count(),0);
+  await chatScene.getByRole('button',{name:'生活场景',exact:true}).click();
   const room=phone.getByRole('region',{name:'生活场景',exact:true});
   await room.getByRole('heading',{name:'生活场景',exact:true}).waitFor();
   assert.match(await room.innerText(),/虚拟睡眠/);
@@ -434,7 +452,7 @@ async function configure(page){await settings(page);await setting(page,'API 配�
   await phone.getByRole('button',{name:'发送消息',exact:true}).click();
   await stage.getByRole('button',{name:'查看角色回复原文'}).waitFor();
   assert.equal(await stage.getAttribute('data-location'),'middle');
-  await phone.locator('.message.assistant[data-state=complete]').waitFor();
+  await phone.locator('.message.assistant[data-state=complete]').waitFor({state:'attached'});
   assert.deepEqual(mobileErrors,[]);
  });
  await check('custom personas keep normal chat bubbles and no character room on desktop and Android',async()=>{
@@ -444,7 +462,7 @@ async function configure(page){await settings(page);await setting(page,'API 配�
    await surface.getByRole('button',{name:'创建人格并进入聊天',exact:true}).click();
    await surface.getByRole('heading',{name:'和海边读者，接着聊',exact:true}).waitFor();
    assert.equal(await surface.getByRole('region',{name:'聊天角色场景'}).count(),0);
-   assert.equal(await surface.getByRole('button',{name:'角色场景',exact:true}).count(),0);
+   assert.equal(await surface.getByRole('button',{name:'角色状态',exact:true}).count(),0);
    await surface.getByLabel('发送给当前人格的消息').fill('用聊天框跟你打个招呼');
    await surface.getByRole('button',{name:'发送消息',exact:true}).click();
    await surface.locator('.message.assistant[data-state=complete] .bubble').waitFor();

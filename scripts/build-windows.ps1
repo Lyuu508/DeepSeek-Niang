@@ -18,7 +18,12 @@ try {
     Invoke-Checked 'npm' @('ci','--ignore-scripts')
     # On Windows this also runs the actual Windows Credential Manager round-trip test.
     Invoke-Checked 'cargo' @('test','--workspace','--locked')
-    Invoke-Checked 'npm' @('run','tauri','--','build','--target','x86_64-pc-windows-msvc','--bundles','nsis')
+    $TauriArguments = @('run','tauri','--','build','--target','x86_64-pc-windows-msvc','--bundles','nsis')
+    if ($env:COMPANION_SCENE_PREVIEW -eq 'true') {
+        $env:VITE_COMPANION_TEST_PACKAGE = '1'
+        $TauriArguments += @('--config',(Join-Path $ProjectRoot 'apps/companion/src-tauri/tauri.scene-preview.conf.json'))
+    }
+    Invoke-Checked 'npm' $TauriArguments
     Invoke-Checked 'cargo' @('test','--manifest-path','apps/companion/src-tauri/Cargo.toml','--locked','--release','--target','x86_64-pc-windows-msvc')
     $TargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $ProjectRoot 'apps/companion/src-tauri/target' }
     $BundleRoot = Join-Path $TargetRoot 'x86_64-pc-windows-msvc/release/bundle'

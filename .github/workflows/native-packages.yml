@@ -20,6 +20,9 @@ on:
       fresh_test_identity:
         type: boolean
         default: false
+      scene_preview:
+        type: boolean
+        default: false
     secrets:
       ANDROID_KEYSTORE_B64:
         required: false
@@ -28,6 +31,8 @@ on:
       ANDROID_KEY_ALIAS:
         required: false
       ANDROID_KEY_PASSWORD:
+        required: false
+      TEST_RELEASE_SIGNING_B64:
         required: false
 permissions:
   contents: read
@@ -44,6 +49,7 @@ jobs:
       CARGO_INCREMENTAL: '0'
       EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
       PYTHONUTF8: '1'
+      COMPANION_SCENE_PREVIEW: ${{ inputs.scene_preview }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -273,6 +279,11 @@ jobs:
           assert report['working_tree_clean'], 'Android build changed source files'
           PY
           (cd "$RUNNER_TEMP/deepseek-android-artifacts" && sha256sum "$package_name" > SHA256SUMS.txt)
+      - name: Sign the isolated scene preview with its existing certificate
+        if: inputs.scene_preview
+        env:
+          TEST_RELEASE_SIGNING_B64: ${{ secrets.TEST_RELEASE_SIGNING_B64 }}
+        run: python3 scripts/sign_scene_preview.py "$RUNNER_TEMP/deepseek-android-artifacts"
       - name: Remove private signing file
         if: always()
         run: rm -f "$RUNNER_TEMP/deepseek-signing.jks"
@@ -292,9 +303,12 @@ jobs:
           SIGNED: ${{ inputs.signed_android }}
           COMPILE_ONLY: ${{ inputs.android_compile_only }}
           PRODUCTION_CANDIDATE: ${{ inputs.android_production_candidate }}
+          SCENE_PREVIEW: ${{ inputs.scene_preview }}
         run: |
           echo "APK, SHA256SUMS, signature/identity report and build log: $ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$SIGNED" != 'true' ] && [ "$PRODUCTION_CANDIDATE" = 'true' ]; then
+          if [ "$SCENE_PREVIEW" = 'true' ]; then
+            echo 'Signed Android scene preview with a separate installation identity. Ready for physical-device tests.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SIGNED" != 'true' ] && [ "$PRODUCTION_CANDIDATE" = 'true' ]; then
             echo 'Android production candidate is unsigned and cannot be installed until signed with the original identity.' >> "$GITHUB_STEP_SUMMARY"
           elif [ "$SIGNED" != 'true' ] && [ "$COMPILE_ONLY" = 'true' ]; then
             echo 'Android compile check only: unsigned and not installable. No new signing identity or replacement APK is published.' >> "$GITHUB_STEP_SUMMARY"

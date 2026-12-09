@@ -4,6 +4,7 @@ import { moodArt, type CharacterArt } from './OceanDesign';
 export type SceneFocus = 'replying' | 'speaking' | 'chatting' | null;
 export type SceneLocation = 'middle' | 'window' | 'desk' | 'bed';
 export type SceneLight = 'day' | 'evening' | 'night';
+export type ScenePose = CharacterArt | 'reading' | 'lying';
 
 const deskActivities = new Set(['study', 'read', 'organize', 'recall', 'interest', 'create', 'journal', 'share', 'video', 'music']);
 const focusLabels = { replying: '正在回复', speaking: '正在朗读', chatting: '和你聊天' };
@@ -12,7 +13,7 @@ const locations: Record<SceneLocation, string> = { middle: '房间中央', windo
 export interface SceneView {
   location: SceneLocation;
   place: string;
-  pose: CharacterArt;
+  pose: ScenePose;
   activity: string;
   status: string;
   timedLight: SceneLight;
@@ -46,10 +47,10 @@ export function describeScene(data: CompanionSnapshot | null, focus: SceneFocus,
   const location: SceneLocation = focus ? 'middle' : resting ? 'bed' :
     running && deskActivities.has(running.kind) ? 'desk' : 'window';
   const expression = moodArt(data);
-  let pose: CharacterArt = 'portrait-half';
+  let pose: ScenePose = 'portrait-half';
   if (!focus) {
-    if (resting) pose = waking ? 'sleepy' : 'sleeping';
-    else if (location === 'desk') pose = 'thinking';
+    if (resting) pose = 'lying';
+    else if (location === 'desk') pose = 'reading';
     else if (!['avatar-chibi', 'sleeping'].includes(expression)) pose = expression;
   }
   return {
