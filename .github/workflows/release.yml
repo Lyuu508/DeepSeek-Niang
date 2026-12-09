@@ -107,14 +107,14 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: '*-package-*'
           path: artifacts
       - name: Verify both packages come from this commit
         run: python3 .github/scripts/collect-packages.py artifacts release-files
       - if: inputs.formal_release
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: android-upgrade-*
           path: release-files/android-upgrade
@@ -126,7 +126,7 @@ jobs:
           mv release-files/android-upgrade/ANDROID-APP.png release-files/
           rm -rf release-files/android-upgrade
       - if: inputs.formal_release
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: windows-upgrade-*
           path: windows-upgrade
